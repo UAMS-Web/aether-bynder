@@ -65,3 +65,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Linux only, which leaves both guards untested where they matter. Windows and macOS legs: no failure that only macOS shows is on record.
 
 **Companion.** `UAMS-Web/statamic-addon-template#201`.
+
+## 2026-12-23: The Bynder integration is its own add-on, `aether-bynder` (UAMS-Web/aether-bynder#1)
+
+**Decision.** This repository is the home of the Bynder integration: a Control Panel browser for a Bynder asset library, and the import of the chosen assets, their metadata and their credits into Statamic. It started from `UAMS-Web/statamic-addon-template` at `1c96701`, with no `LICENSE` yet. The template's entries above are kept, as the template README's step 5 allows.
+
+**Why.** The `statamic-addon-lifecycle` skill starts every add-on from the template and records the revision it started from; the feature tickets filed in this repository build on that start.
+
+**Rejected.** None recorded: the repository was created as one of the new add-ons, and no other home was weighed on this ticket.
+
+**Companion.** `UAMS-Web/aether-bynder#1`.

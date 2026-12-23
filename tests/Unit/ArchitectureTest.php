@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use UAMSWeb\AddonTemplate\Tests\Fixtures\ArchViolation;
+use UAMSWeb\Aether\Bynder\Tests\Fixtures\ArchViolation;
 
 /**
  * The add-on's code ships no debugging or process-ending call.
@@ -16,9 +16,9 @@ use UAMSWeb\AddonTemplate\Tests\Fixtures\ArchViolation;
  * @command  vendor/bin/pest tests/Unit/ArchitectureTest.php
  */
 arch('the add-on ships no debugging or process-ending call')
-    ->expect('UAMSWeb\AddonTemplate')
+    ->expect('UAMSWeb\Aether\Bynder')
     ->not->toUse(['dd', 'dump', 'var_dump', 'print_r', 'ray', 'die', 'exit', 'eval'])
-    ->ignoring('UAMSWeb\AddonTemplate\Tests');
+    ->ignoring('UAMSWeb\Aether\Bynder\Tests');
 
 // Control for the call rule: the matcher sees a debugging call where one is made
 arch('the call check sees a debugging call where one is made')
