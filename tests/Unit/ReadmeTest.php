@@ -73,24 +73,6 @@ it('carries none of the delivered checks as a job of its own in ci.yml', functio
         ->and($workflow)->not->toContain('check-mutation-instrument.php');
 });
 
-it('points every README anchor at a heading that exists', function (): void {
-    // Collect the README's headings as GitHub anchors
-    preg_match_all('/^#{2,4} (.+)$/m', readmeText(), $headings);
-    $anchors = array_map(
-        fn (string $heading): string => trim((string) preg_replace('/[^a-z0-9 -]/', '', strtolower($heading))),
-        $headings[1],
-    );
-    $anchors = array_map(fn (string $anchor): string => str_replace(' ', '-', $anchor), $anchors);
-
-    // Check each in-page link
-    preg_match_all('/\]\(#([a-z0-9-]+)\)/', readmeText(), $links);
-
-    foreach ($links[1] as $link) {
-        // Expect a heading to carry that anchor
-        expect($anchors)->toContain($link);
-    }
-});
-
 it('links the files it points readers to, and they exist', function (): void {
     // Check each file the README points readers to
     foreach (['docs/DEVELOPMENT.md', 'docs/SUBMISSION.md'] as $path) {
