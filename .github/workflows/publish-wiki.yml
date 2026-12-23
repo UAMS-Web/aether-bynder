@@ -1,0 +1,55 @@
+name: Publish wiki
+
+# Publishes docs/wiki/ to the repository's GitHub wiki (UAMS-Web/aether-multisite-forms#156). The pages are written and reviewed
+# here; the action replaces the whole wiki with the folder on every run, so a page edited in the
+# browser is overwritten. The `github-wiki` skill (.claude/skills/github-wiki/SKILL.md) records
+# how the action behaves at the pinned commit.
+#
+# It runs when a release is published, so the wiki describes what people install, and by hand.
+# It does not run on pull requests, so it is not one of `main`'s required checks.
+#
+# Before publishing, the skill's check-wiki-current.mjs fails the run when a page is behind the
+# release or still holds template text, and the wiki published earlier stays up. A template
+# repository skips it: the pages in its docs/wiki/ are skeletons that hold placeholder text on
+# purpose. A repository generated from a template is not itself a template, so it runs the check.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: true
+
+# Nothing at the workflow level; the one job states the scope it needs.
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Pushing to the wiki's git repository
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The check compares each page against the repository's release tags.
+          fetch-depth: 0
+
+      # The tag name goes through `env`, because a tag name can carry shell syntax. On a manual
+      # run it is empty and the highest version tag stands in.
+      - name: Check the pages are current
+        if: ${{ !github.event.repository.is_template }}
+        env:
+          RELEASE: ${{ github.event.release.tag_name }}
+        run: node .claude/skills/github-wiki/scripts/check-wiki-current.mjs --require-release --release "$RELEASE"
+
+      # Pinned to the commit of v5.0.6. Take input names from that commit's action.yml, not
+      # from the README on the action's default branch, which describes unreleased changes.
+      - uses: Andrew-Chen-Wang/github-wiki-action@1bbb4280446f9630e8e21a18012cbacf3b0f992e # v5.0.6
+        with:
+          path: docs/wiki
+          disable-empty-commits: true

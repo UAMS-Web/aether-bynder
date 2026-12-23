@@ -1,0 +1,62 @@
+# Weekly version updates (UAMS-Web/uams-claude-skills#77). Dependabot alerts and security
+# updates are enabled at the organization level and do not depend on this file; this file
+# adds the routine updates, which run only where a repository commits it. Each pull request
+# it opens goes through the same pre-merge check as any other change, and one that changes
+# composer.lock is re-checked against patches/ per the update-dependencies-ticket skill.
+#
+# One entry per package ecosystem. Minor and patch updates are grouped per entry, so a week
+# produces a few pull requests rather than one per package; a major update stays in a pull
+# request of its own. The npm entry covers the dev-only tooling behind the guard-script tests.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+    # `@statamic/cms` is a `file:` link into `vendor/statamic/cms`, which Composer installs and the
+    # repository does not commit, so Dependabot cannot retrieve it ("path based dependencies could
+    # not be retrieved") and the whole npm job failed. Composer owns that package's version.
+    ignore:
+      - dependency-name: "@statamic/cms"
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: composer
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+    # Hold, not policy: `statamic/cms` stays on 6.43.x until the Statamic Forms 2.0 questions are
+    # settled (decided 2026-12-02). Updates through 6.43.x still arrive. Removing this entry resumes
+    # updates to 6.44 and later. An ignored dependency also leaves the group below, so it is not
+    # bundled into `composer-minor-and-patch` while the entry stands.
+    ignore:
+      - dependency-name: "statamic/cms"
+        versions: [">= 6.44.0"]
+    groups:
+      composer-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # The workflows, plus the local composite action they call.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+    target-branch: main
+    schedule:
+      interval: weekly
+    # The synced template owns the pr-body-checks.yml pin, and the Synced files check refuses a
+    # Dependabot bump to it. The pin moves through the sync. The ci.yml pin is not ignored.
+    ignore:
+      - dependency-name: "UAMS-Web/uams-ci-workflows/.github/workflows/pr-body-checks.yml"
+    groups:
+      github-actions-minor-and-patch:
+        update-types:
+          - minor
+          - patch
