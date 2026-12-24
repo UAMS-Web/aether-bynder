@@ -149,7 +149,9 @@ final readonly class Configuration
     {
         // Strip a scheme and any trailing slashes from the domain
         $domain = $this->value('domain') ?? '';
-        $domain = preg_replace('#^https?://#i', '', $domain) ?? '';
+        if (preg_match('#^https?://#i', $domain, $scheme) === 1) {
+            $domain = substr($domain, strlen($scheme[0]));
+        }
 
         return 'https://'.rtrim($domain, '/');
     }

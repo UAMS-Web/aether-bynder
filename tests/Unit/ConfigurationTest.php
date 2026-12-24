@@ -129,6 +129,11 @@ it('builds the HTTPS base URL from the domain', function (string $domain, string
     'a scheme in the middle is kept' => ['portal.example.test/https://x', 'https://portal.example.test/https://x'],
 ]);
 
+it('builds a bare scheme when no domain is set', function (): void {
+    // Expect nothing after the scheme
+    expect(new Configuration([])->baseUrl())->toBe('https://');
+});
+
 it('reads the retry count and the backoff as whole numbers, else their defaults', function (mixed $value, int $retries, int $backoff): void {
     // Give both settings the same value
     $configuration = new Configuration(['retries' => $value, 'backoff_ms' => $value]);

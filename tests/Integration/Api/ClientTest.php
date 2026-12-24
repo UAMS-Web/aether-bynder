@@ -645,19 +645,22 @@ it('retries a rate-limit with a doubling wait and then succeeds', function (): v
     Sleep::assertSequence([Sleep::for(100)->milliseconds(), Sleep::for(200)->milliseconds()]);
 });
 
-it('waits as long as Bynder asks in Retry-After', function (): void {
-    // Rate-limit once with a seven-second Retry-After
+it('waits as long as Bynder asks in Retry-After', function (string $retryAfter, int $milliseconds): void {
+    // Rate-limit once with a Retry-After in whole seconds
     Http::fake([
         bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => '7'])->push(bynderFixture('media')),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => $retryAfter])->push(bynderFixture('media')),
     ]);
 
     // Fetch
     app(Client::class)->media('A1B2');
 
-    // Expect one seven-second wait
-    Sleep::assertSequence([Sleep::for(7000)->milliseconds()]);
-});
+    // Expect one wait of that many seconds
+    Sleep::assertSequence([Sleep::for($milliseconds)->milliseconds()]);
+})->with([
+    'seven seconds' => ['7', 7000],
+    'no wait' => ['0', 0],
+]);
 
 it('ignores a Retry-After that is not a number of seconds', function (string $retryAfter): void {
     // Rate-limit once with an unusable Retry-After
