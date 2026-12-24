@@ -8,8 +8,8 @@ use UAMSWeb\Aether\Bynder\Api\Media;
 /**
  * Helpers shared by the API client's test files: Bynder's answers read from
  * fixtures, the fake token endpoint, and the requests the fake recorded.
- * `tests/Pest.php` loads this file, so every worker has them whichever test
- * files it runs.
+ * Each test file that uses them requires this one, so a worker has them
+ * whichever of those files it runs.
  */
 
 /**

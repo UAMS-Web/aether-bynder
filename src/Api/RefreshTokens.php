@@ -35,6 +35,9 @@ final readonly class RefreshTokens
         // Read the encrypted token, if any
         $stored = $this->cache->get($this->key());
         if (! is_string($stored)) {
+            // Without this return the facade coerces the value for `decryptString`, which throws
+            // `DecryptException`, so `get` still returns null; the return only skips that
+            // @pest-mutate-ignore: RemoveEarlyReturn
             return null;
         }
 

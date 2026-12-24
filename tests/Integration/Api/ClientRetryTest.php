@@ -11,6 +11,9 @@ use UAMSWeb\Aether\Bynder\Api\Exceptions\RateLimited;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 
+// The client's test helpers, declared once whichever of its test files a worker loads first
+require_once __DIR__.'/helpers.php';
+
 /**
  * The API client retries a rate-limit, a transient answer or a failed
  * connection with a doubling wait or the wait Bynder asks for, bounded in a

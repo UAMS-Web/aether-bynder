@@ -17,6 +17,9 @@ use UAMSWeb\Aether\Bynder\Api\Metaproperty;
 use UAMSWeb\Aether\Bynder\Api\MetapropertyOption;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
 
+// The client's test helpers, declared once whichever of its test files a worker loads first
+require_once __DIR__.'/helpers.php';
+
 /**
  * The API client normalizes Bynder's answers, authenticates, refreshes a
  * refused token once, retries rate-limits and transient answers with backoff,
