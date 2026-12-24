@@ -33,8 +33,8 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * The file is saved through Statamic's asset API (`Asset::upload`), so its
  * metadata is written and the upload events fire, and the asset records the
  * Bynder id as `bynder_id`, with the blueprint fields the container's
- * mapping names filled from Bynder's metadata (UAMS-Web/aether-bynder#8). A Bynder asset already imported into the
- * container is returned rather than imported again, and one import of an id
+ * mapping names filled from Bynder's metadata (UAMS-Web/aether-bynder#8).
+ * A Bynder asset already imported into the container is returned rather than imported again, and one import of an id
  * runs at a time, held apart by a lock in the default cache store. The file downloads to a temporary file first, so a failed
  * download leaves no asset behind.
  */

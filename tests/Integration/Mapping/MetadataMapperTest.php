@@ -12,6 +12,7 @@ use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Facades\Blueprint;
 use Statamic\Facades\Stache;
 use Statamic\Stache\Stores\Store;
+use UAMSWeb\Aether\Bynder\Import\AssetImporter;
 use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
 
 /**
@@ -48,6 +49,10 @@ beforeEach(function (): void {
         ['handle' => 'audiences', 'field' => ['type' => 'select', 'multiple' => true, 'options' => [['key' => 'staff', 'value' => 'Staff'], ['key' => 'students', 'value' => 'Students']]]],
         ['handle' => 'unit', 'field' => ['type' => 'radio', 'options' => ['comms' => 'Communications']]],
         ['handle' => 'layout', 'field' => ['type' => 'button_group', 'options' => ['wide', 'narrow']]],
+        ['handle' => 'notes', 'field' => ['type' => 'markdown']],
+        ['handle' => 'topics', 'field' => ['type' => 'select', 'taggable' => true, 'multiple' => true, 'options' => ['campus' => 'Campus']]],
+        ['handle' => 'featured', 'field' => ['type' => 'toggle']],
+        ['handle' => 'subjects', 'field' => ['type' => 'terms', 'taxonomies' => ['tags']]],
     ]]]]]]);
 
     $container = AssetContainers::make('photos');
@@ -220,12 +225,12 @@ it('keeps a value an editor entered, and rewrites one it wrote itself', function
         'tags' => ['new'],
     ], ['title' => 'name', 'caption' => 'description', 'keywords' => 'tags']);
 
-    // Expect the edited title kept, the mapped caption updated, the emptied keywords filled, and the record kept for the title
-    expect($written)->toBe(['caption', 'keywords'])
+    // Expect the edited title and the cleared keywords kept, the mapped caption updated, and the record kept for the others
+    expect($written)->toBe(['caption'])
         ->and($asset->get('title'))->toBe('Edited title')
         ->and($asset->get('caption'))->toBe('New description')
-        ->and($asset->get('keywords'))->toBe(['new'])
-        ->and($asset->get(MetadataMapper::MAPPED_KEY))->toBe(['title' => 'Old name', 'caption' => 'New description', 'keywords' => ['new']]);
+        ->and($asset->get('keywords'))->toBeNull()
+        ->and($asset->get(MetadataMapper::MAPPED_KEY))->toBe(['title' => 'Old name', 'caption' => 'New description', 'keywords' => ['old']]);
 });
 
 it('keeps a value entered before any mapping ran', function (mixed $entered): void {
@@ -245,9 +250,9 @@ it('keeps a value entered before any mapping ran', function (mixed $entered): vo
     'a list' => [['x']],
 ]);
 
-it('fills a field an editor emptied', function (mixed $empty): void {
-    // An asset whose title is empty
-    $asset = mapAsset(['title' => $empty]);
+it('fills an empty field it never wrote', function (mixed $empty): void {
+    // An asset whose title is empty, with a record naming another field only
+    $asset = mapAsset(['title' => $empty, MetadataMapper::MAPPED_KEY => ['caption' => 'Old description']]);
 
     // Apply a mapping onto it
     new MetadataMapper()->apply($asset, ['name' => ['Campus aerial']], ['title' => 'name']);
@@ -260,9 +265,62 @@ it('fills a field an editor emptied', function (mixed $empty): void {
     'an empty list' => [[]],
 ]);
 
+it('keeps a field an editor cleared after it was written', function (mixed $empty): void {
+    // An asset whose title was written, then cleared
+    $asset = mapAsset(['title' => $empty, MetadataMapper::MAPPED_KEY => ['title' => 'Old name']]);
+
+    // Apply the mapping again
+    $written = new MetadataMapper()->apply($asset, ['name' => ['Campus aerial']], ['title' => 'name']);
+
+    // Expect the title still cleared
+    expect($written)->toBe([])
+        ->and($asset->get('title'))->toBe($empty);
+})->with([
+    'null' => null,
+    'an empty string' => '',
+    'an empty list' => [[]],
+]);
+
+it('joins the values for a markdown field', function (): void {
+    // Map two values onto markdown
+    $asset = mapAsset();
+    new MetadataMapper()->apply($asset, ['tags' => ['campus', 'aerial']], ['notes' => 'tags']);
+
+    // Expect them joined
+    expect($asset->get('notes'))->toBe('campus, aerial');
+});
+
+it('leaves a field of a type it cannot shape a value for, with a notice', function (string $handle, string $type): void {
+    // Map tags onto the field
+    $asset = mapAsset([AssetImporter::ID_KEY => 'A1']);
+    $written = new MetadataMapper()->apply($asset, ['tags' => ['campus', 'aerial']], [$handle => 'tags']);
+
+    // Expect the field untouched, nothing recorded, and a notice naming the field and its type
+    $notices = mapNotices();
+    expect($written)->toBe([])
+        ->and($asset->get($handle))->toBeNull()
+        ->and($asset->get(MetadataMapper::MAPPED_KEY))->toBeNull()
+        ->and($notices)->toHaveCount(1)
+        ->and($notices[0]->message)->toBe('An asset field is of a type Bynder values are not mapped onto, so it was left as it is.')
+        ->and($notices[0]->context)->toBe(['container' => 'photos', 'bynder_id' => 'A1', 'field' => $handle, 'type' => $type]);
+})->with([
+    'a toggle' => ['featured', 'toggle'],
+    'a taxonomy' => ['subjects', 'terms'],
+]);
+
+it('keeps values matching no option for a select that allows custom values', function (): void {
+    // Map one known and one new topic onto a taggable select
+    $asset = mapAsset();
+    new MetadataMapper()->apply($asset, ['tags' => ['CAMPUS', 'aerial']], ['topics' => 'tags']);
+
+    // Expect the known one by its key and the new one as given, with no notice
+    expect($asset->get('topics'))->toBe(['campus', 'aerial'])
+        ->and(mapNotices())->toBe([]);
+});
+
 it('leaves an option field empty and logs a notice when no value matches an option', function (): void {
     // Map a department Bynder has no option for
-    $asset = mapAsset();
+    $asset = mapAsset([AssetImporter::ID_KEY => 'A1']);
     $written = new MetadataMapper()->apply($asset, ['property:department' => ['Finance', 'Facilities']], ['department' => 'property:department']);
 
     // Expect the field empty, nothing recorded, and a notice naming the asset, the field and the values
@@ -272,7 +330,7 @@ it('leaves an option field empty and logs a notice when no value matches an opti
         ->and($asset->get(MetadataMapper::MAPPED_KEY))->toBeNull()
         ->and($notices)->toHaveCount(1)
         ->and($notices[0]->message)->toBe('Bynder values match no option of an asset field, so they were not mapped.')
-        ->and($notices[0]->context)->toBe(['asset' => 'photos::campus.jpg', 'field' => 'department', 'values' => ['Finance', 'Facilities']]);
+        ->and($notices[0]->context)->toBe(['container' => 'photos', 'bynder_id' => 'A1', 'field' => 'department', 'values' => ['Finance', 'Facilities']]);
 });
 
 it('maps the values that match an option and logs the rest', function (): void {

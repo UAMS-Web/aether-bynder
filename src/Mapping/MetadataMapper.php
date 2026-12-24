@@ -7,20 +7,23 @@ namespace UAMSWeb\Aether\Bynder\Mapping;
 use Illuminate\Support\Facades\Log;
 use Statamic\Assets\Asset;
 use Statamic\Fields\Field;
+use UAMSWeb\Aether\Bynder\Import\AssetImporter;
 
 /**
  * Writes Bynder metadata into an asset's blueprint fields, as a mapping names
  * them (UAMS-Web/aether-bynder#8).
  *
  * It writes only mapped fields that the asset's blueprint has, and never
- * overwrites a value an editor has entered: the value it writes to each field
- * is recorded under `bynder_mapped`, and a field is written again only while
- * it is empty or still holds that value. A field with options (a select,
- * checkboxes, a radio or a button group) takes the Bynder values that match
- * an option's key or label, ignoring case; when none match, the field is left
- * as it is and a notice is logged. A text field takes the values joined with
- * a comma, and a list or taggable field takes them as a list. The asset is not
- * saved here.
+ * overwrites a value an editor has entered or cleared: the value it writes to
+ * each field is recorded under `bynder_mapped`, and a field is written again
+ * only while it still holds that value, or while it is empty and was never
+ * written. A text, textarea or markdown field takes the values joined with a
+ * comma, and a list or taggable field takes them as a list. A field with
+ * options (a select, checkboxes, a radio or a button group) takes the values
+ * that match an option's key or label, ignoring case, and a select that allows
+ * custom values also takes the rest; a value that matches no option is logged
+ * in a notice, and the field is left as it is when none match. A field of any
+ * other type is left as it is, with a notice. The asset is not saved here.
  */
 final class MetadataMapper
 {
@@ -33,6 +36,11 @@ final class MetadataMapper
      * Field types whose value is one or more of the field's options.
      */
     private const array OPTION_TYPES = ['select', 'checkboxes', 'radio', 'button_group'];
+
+    /**
+     * Field types whose value is one string.
+     */
+    private const array TEXT_TYPES = ['text', 'textarea', 'markdown'];
 
     /**
      * Field types whose value is a list of strings.
@@ -62,14 +70,15 @@ final class MetadataMapper
                 continue;
             }
 
-            // Keep a value an editor has entered
+            // Keep a value an editor has entered, and a field an editor cleared after it was written
             $current = $asset->get($handle);
-            if (! self::isEmpty($current) && $current !== ($mapped[$handle] ?? null)) {
+            $edited = self::isEmpty($current) ? array_key_exists($handle, $mapped) : $current !== ($mapped[$handle] ?? null);
+            if ($edited) {
                 continue;
             }
 
             // Write the value in the field's shape, unless no option matches
-            $value = $this->value($asset, $field, $values);
+            $value = $this->value($asset, $handle, $field, $values);
             if ($value === null) {
                 continue;
             }
@@ -91,20 +100,34 @@ final class MetadataMapper
      * The value to write into a field.
      *
      * @param  Asset  $asset  The asset, named in a notice.
+     * @param  string  $handle  The field's handle, named in a notice.
      * @param  Field  $field  The field.
      * @param  non-empty-list<string>  $values  The Bynder values.
-     * @return string|list<string>|null The value, or null when no option matches.
+     * @return string|list<string>|null The value, or null when the field is left as it is.
      */
-    private function value(Asset $asset, Field $field, array $values): string|array|null
+    private function value(Asset $asset, string $handle, Field $field, array $values): string|array|null
     {
         $type = $field->type();
         if (in_array($type, self::LIST_TYPES, true)) {
             return $values;
         }
 
-        if (! in_array($type, self::OPTION_TYPES, true)) {
+        if (in_array($type, self::TEXT_TYPES, true)) {
             return implode(', ', $values);
         }
+
+        // Leave a field of a type the mapper cannot shape a value for, saying so
+        if (! in_array($type, self::OPTION_TYPES, true)) {
+            Log::notice('An asset field is of a type Bynder values are not mapped onto, so it was left as it is.', [
+                ...self::context($asset, $handle),
+                'type' => $type,
+            ]);
+
+            return null;
+        }
+
+        // A select that allows custom values keeps a value matching no option
+        $custom = $type === 'select' && $field->get('taggable') === true;
 
         // Match each value to an option, noting those with none
         $options = self::options($field->get('options'));
@@ -112,6 +135,10 @@ final class MetadataMapper
         $unmatched = [];
         foreach ($values as $value) {
             $key = self::option($options, $value);
+            if ($key === null && $custom) {
+                $key = $value;
+            }
+
             if ($key === null) {
                 $unmatched[] = $value;
             } elseif (! in_array($key, $matched, true)) {
@@ -121,8 +148,7 @@ final class MetadataMapper
 
         if ($unmatched !== []) {
             Log::notice('Bynder values match no option of an asset field, so they were not mapped.', [
-                'asset' => $asset->id(),
-                'field' => $field->handle(),
+                ...self::context($asset, $handle),
                 'values' => $unmatched,
             ]);
         }
@@ -189,6 +215,23 @@ final class MetadataMapper
         }
 
         return null;
+    }
+
+    /**
+     * What a notice names: the container, the Bynder id and the field, since
+     * the asset's path may change when it is uploaded.
+     *
+     * @param  Asset  $asset  The asset.
+     * @param  string  $handle  The field's handle.
+     * @return array{container: string, bynder_id: mixed, field: string} The context.
+     */
+    private static function context(Asset $asset, string $handle): array
+    {
+        return [
+            'container' => $asset->container()->handle(),
+            'bynder_id' => $asset->get(AssetImporter::ID_KEY),
+            'field' => $handle,
+        ];
     }
 
     /**

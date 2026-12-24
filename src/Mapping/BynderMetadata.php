@@ -24,6 +24,11 @@ final class BynderMetadata
     public const string PROPERTY_PREFIX = 'property:';
 
     /**
+     * The sources taken from the asset's own fields.
+     */
+    public const array FIELDS = ['name', 'description', 'copyright', 'tags'];
+
+    /**
      * The mappable values of a Bynder asset.
      *
      * @param  Media  $media  The asset.
