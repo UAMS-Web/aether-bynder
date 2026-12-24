@@ -8,7 +8,7 @@
         "thul": "https://portal.example.test/m/1/thul-campus.jpg",
         "webimage": "https://portal.example.test/m/1/web-campus.jpg"
     },
-    "tags": ["campus", "", "aerial", 3],
+    "tags": ["campus", "", "   ", "aerial", 3],
     "property_photographer": ["Jane Example"],
     "property_department": ["Communications", "Marketing"],
     "property_limitedrights": "Editorial use only",

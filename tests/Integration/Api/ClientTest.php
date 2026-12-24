@@ -209,6 +209,22 @@ it('leaves empty filters out and keeps the page and limit in range', function (i
     'at the bounds' => [1, 1000, 1, 1000],
 ]);
 
+it('searches every asset, first page of 50, when called with no arguments', function (): void {
+    // Answer with no assets
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response([]),
+    ]);
+
+    // Search with the defaults
+    $page = app(Client::class)->searchMedia();
+
+    // Expect no keyword and the default page and size
+    expect(bynderQuery(bynderRequests('/api/v4/media/')[0]))->toBe(['page' => '1', 'limit' => '50', 'total' => '1'])
+        ->and($page->page)->toBe(1)
+        ->and($page->limit)->toBe(50);
+});
+
 it('reads the items and the total when Bynder wraps them', function (): void {
     // Answer with the total beside the media
     Http::fake([
@@ -386,6 +402,17 @@ it('names an option by its id when it has no name', function (): void {
     expect(app(Client::class)->metaproperties()[0]->options)->toEqual([new MetapropertyOption('O1', 'O1', 'O1')]);
 });
 
+it('names a metaproperty filed under a number by that number', function (): void {
+    // Answer with a metaproperty keyed by a number and carrying no name
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/metaproperties/*' => Http::response(['7' => ['id' => 'M7']]),
+    ]);
+
+    // Expect the key, as a string, for its name and label
+    expect(app(Client::class)->metaproperties())->toEqual([new Metaproperty('M7', '7', '7', null, [])]);
+});
+
 it('rejects metaproperties it cannot read', function (array $answer, string $expected): void {
     // Answer with a malformed metaproperty
     Http::fake([
@@ -431,6 +458,36 @@ it('requests a client-credentials token once and reuses it', function (): void {
         ->and($tokenRequests[0]->isForm())->toBeTrue()
         ->and($tokenRequests[0]->data())->toBe(['grant_type' => 'client_credentials', 'client_id' => 'client-id-value', 'client_secret' => 'client-secret-value'])
         ->and(bynderRequests('/api/v4/media/'))->toHaveCount(2);
+});
+
+it('caches the token under a key for the portal and the client', function (): void {
+    // Answer the token request and a fetch
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    app(Client::class)->media('A1B2');
+
+    // Expect the token under the key hashed from the base URL and the client id
+    expect(Cache::get('aether-bynder.access-token.'.hash('sha256', "https://portal.example.test\nclient-id-value")))->toBe('oauth-token-1');
+});
+
+it('requests a token when the cached one is empty', function (): void {
+    // Leave an empty token in the cache
+    Cache::put('aether-bynder.access-token.'.hash('sha256', "https://portal.example.test\nclient-id-value"), '', 3600);
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    app(Client::class)->media('A1B2');
+
+    // Expect a token request, and the fetched token sent
+    expect(bynderRequests('/v6/'))->toHaveCount(1)
+        ->and(bynderRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer oauth-token-1']);
 });
 
 it('takes the domain with a scheme and trailing slash', function (): void {
@@ -602,11 +659,11 @@ it('waits as long as Bynder asks in Retry-After', function (): void {
     Sleep::assertSequence([Sleep::for(7000)->milliseconds()]);
 });
 
-it('ignores a Retry-After that is not a number of seconds', function (): void {
-    // Rate-limit once with a date in Retry-After
+it('ignores a Retry-After that is not a number of seconds', function (string $retryAfter): void {
+    // Rate-limit once with an unusable Retry-After
     Http::fake([
         bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => 'Wed, 21 Oct 2026 07:28:00 GMT'])->push(bynderFixture('media')),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => $retryAfter])->push(bynderFixture('media')),
     ]);
 
     // Fetch
@@ -614,7 +671,11 @@ it('ignores a Retry-After that is not a number of seconds', function (): void {
 
     // Expect the configured wait
     Sleep::assertSequence([Sleep::for(100)->milliseconds()]);
-});
+})->with([
+    'a date' => ['Wed, 21 Oct 2026 07:28:00 GMT'],
+    'a negative number' => ['-1'],
+    'a fraction' => ['1.5'],
+]);
 
 it('raises a rate-limit error once the retries are spent', function (): void {
     // Allow two retries, and rate-limit every request

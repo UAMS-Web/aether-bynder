@@ -148,8 +148,8 @@ final readonly class Configuration
     public function baseUrl(): string
     {
         // Strip a scheme and any trailing slashes from the domain
-        $domain = (string) $this->value('domain');
-        $domain = (string) preg_replace('#^https?://#i', '', $domain);
+        $domain = $this->value('domain') ?? '';
+        $domain = preg_replace('#^https?://#i', '', $domain) ?? '';
 
         return 'https://'.rtrim($domain, '/');
     }
@@ -189,8 +189,8 @@ final readonly class Configuration
             return $value;
         }
 
-        if (is_string($value) && preg_match('/^\s*(\d+)\s*$/', $value, $matches) === 1) {
-            return (int) $matches[1];
+        if (is_string($value) && preg_match('/^\s*\d+\s*$/', $value) === 1) {
+            return (int) $value;
         }
 
         return $default;

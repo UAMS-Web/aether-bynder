@@ -54,6 +54,21 @@ final readonly class Client
     private const int EXPIRY_MARGIN = 60;
 
     /**
+     * The first page of a search, and the page asked for when none is given.
+     */
+    private const int FIRST_PAGE = 1;
+
+    /**
+     * The page size asked for when none is given.
+     */
+    private const int DEFAULT_LIMIT = 50;
+
+    /**
+     * The largest page size Bynder serves.
+     */
+    private const int MAX_LIMIT = 1000;
+
+    /**
      * @param  Configuration  $configuration  The portal and credentials.
      * @param  Http  $http  Laravel's HTTP client factory.
      * @param  Cache  $cache  The cache store that holds the access token.
@@ -77,11 +92,11 @@ final readonly class Client
      * @throws MissingConfiguration When the connection is not configured.
      * @throws BynderRequestFailed When Bynder does not answer with the page.
      */
-    public function searchMedia(string $keyword = '', array $tags = [], array $types = [], int $page = 1, int $limit = 50): MediaPage
+    public function searchMedia(string $keyword = '', array $tags = [], array $types = [], int $page = self::FIRST_PAGE, int $limit = self::DEFAULT_LIMIT): MediaPage
     {
         // Ask for the page, with the total count, leaving out empty filters
-        $page = max(1, $page);
-        $limit = min(1000, max(1, $limit));
+        $page = max(self::FIRST_PAGE, $page);
+        $limit = min(self::MAX_LIMIT, max(1, $limit));
         $query = array_filter([
             'keyword' => trim($keyword),
             'tags' => implode(',', $tags),
@@ -205,7 +220,7 @@ final readonly class Client
                     throw ServerUnavailable::afterRetries($path, $attempt, null);
                 }
 
-                $this->pause($path, null, '', ++$attempt, $retries);
+                $this->pause($path, null, null, ++$attempt, $retries);
 
                 continue;
             }
@@ -271,15 +286,16 @@ final readonly class Client
      *
      * @param  string  $path  The API path.
      * @param  ?int  $status  The HTTP status that is retried, or null for a failed connection.
-     * @param  string  $retryAfter  Bynder's `Retry-After` header, empty when absent.
+     * @param  ?string  $retryAfter  Bynder's `Retry-After` header, or null after a failed connection.
      * @param  int  $attempt  The retry about to be made, from 1.
      * @param  int  $retries  How many retries are allowed.
      */
-    private function pause(string $path, ?int $status, string $retryAfter, int $attempt, int $retries): void
+    private function pause(string $path, ?int $status, ?string $retryAfter, int $attempt, int $retries): void
     {
-        // Wait as long as Bynder asks, else double the configured wait on each retry
-        $milliseconds = ctype_digit($retryAfter)
-            ? (int) $retryAfter * 1000
+        // Wait as many seconds as Bynder asks, else double the configured wait on each retry
+        $seconds = filter_var($retryAfter, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $milliseconds = is_int($seconds)
+            ? $seconds * 1000
             : $this->configuration->backoffMs() * 2 ** ($attempt - 1);
 
         // Name the path, the answer and the wait, and nothing that identifies the credentials
@@ -348,11 +364,11 @@ final readonly class Client
             throw AuthenticationFailed::tokenRefused(null);
         }
 
-        $expiresIn = $response->json('expires_in');
-        $seconds = (is_int($expiresIn) ? $expiresIn : 0) - self::EXPIRY_MARGIN;
-
         // Cache it for its lifetime less the margin; the store keeps nothing for a lifetime of 0 or less
-        $this->cache->put($this->tokenKey(), $token, $seconds);
+        $expiresIn = $response->json('expires_in');
+        if (is_int($expiresIn)) {
+            $this->cache->put($this->tokenKey(), $token, $expiresIn - self::EXPIRY_MARGIN);
+        }
 
         return $token;
     }
