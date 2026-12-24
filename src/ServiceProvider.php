@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\Bynder;
 
+use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 
 /**
@@ -38,10 +39,38 @@ class ServiceProvider extends AddonServiceProvider
     ];
 
     /**
-     * Boot the add-on once Statamic has booted.
+     * Bind the settings, read afresh from config on each resolve so a changed
+     * config is seen.
+     */
+    #[\Override]
+    public function register(): void
+    {
+        // Build the settings from the config each time they are asked for
+        $this->app->bind(Configuration::class, Configuration::fromConfig(...));
+    }
+
+    /**
+     * Boot the add-on once Statamic has booted: register the Bynder utility,
+     * which reports whether the connection is configured.
      */
     public function bootAddon(): void
     {
-        // Register the add-on's behavior here
+        // Register the utility when Statamic boots its utilities
+        Utility::extend(function (): void {
+            // Describe and render the utility, one call each, since the fluent setters return mixed.
+            // Statamic titles it `Bynder` from its handle, so no title is set.
+            $utility = Utility::register('bynder');
+            $utility->icon('assets');
+            $utility->description(__('Whether the Bynder connection is configured, and which of its environment variables are set.'));
+            $utility->view('aether-bynder::utility', function (): array {
+                // Pass names and set flags only, never a value
+                $configuration = $this->app->make(Configuration::class);
+
+                return [
+                    'configured' => $configuration->isConfigured(),
+                    'settings' => $configuration->statuses(),
+                ];
+            });
+        });
     }
 }

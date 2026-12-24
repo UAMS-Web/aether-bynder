@@ -2,8 +2,8 @@ name: CI
 
 # This workflow calls the shared job chain in UAMS-Web/uams-ci-workflows and adds the jobs that
 # chain does not provide, plus the one job a ruleset requires, `CI`. The chain (Composer validate,
-# synced files, no-emoji, aggregate-needs, Pint, Rector, PHPStan, mutate-ignore, Pest; mutate is
-# off here) lives in that repository; its checks report as `checks / <job name> (<operating system>)`.
+# synced files, no-emoji, aggregate-needs, Pint, Rector, PHPStan, mutate-ignore, Pest, mutate)
+# lives in that repository; its checks report as `checks / <job name> (<operating system>)`.
 # The
 # `.claude/skills/code-quality/templates/ci.yml` template in UAMS-Web/uams-claude-skills is the
 # form this file adopts (UAMS-Web/uams-claude-skills#492). The jobs below the call are this
@@ -12,13 +12,10 @@ name: CI
 # THE PIN. `uses:` names a release tag of the reusable workflow, never a branch, so a change to
 # the chain reaches this repository only when the tag here moves. Dependabot offers that move in a
 # pull request.
-# `mutate: false` because the template's `src/` holds no code a mutator changes: the chain's full
-# mutation pass on a push to `main` would create no mutants and fail by design (measured:
-# `composer mutate -- --min=100` prints "0 Mutations for 0 Files created", exit 1). An add-on whose
-# `src/` has code deletes that input. `mutate-ignore: true` keeps the check of the
-# `@pest-mutate-ignore` annotations: the chain's `mutation` job still runs that check and skips the
-# mutation run inside it. `Chain result` accepts a job that an input switched off and fails on any
-# other skip.
+# The chain's `mutate` job is on: `src/` holds code a mutator changes, so the template's input
+# that switched it off, and the `mutate-ignore` input that kept the annotation check without it,
+# are gone (UAMS-Web/aether-bynder#4). A pull request or a push mutates the PHP files under `mutate-paths` it
+# changes. `Chain result` accepts a job that an input switched off and fails on any other skip.
 #
 # RUNNER LEGS. Every job runs on `ubuntu-latest`, and the chain's `pest` job on `windows-latest` too
 # (`windows-jobs: pest`): parallel Pest workers have failed in ways only Windows shows. No job runs
@@ -84,10 +81,6 @@ jobs:
       linux-only: true
       # See RUNNER LEGS in the header.
       windows-jobs: pest
-      mutate: false
-      # `mutate: false` would skip this job too; it audits the `@pest-mutate-ignore` annotations
-      # without a mutation pass.
-      mutate-ignore: true
       mutate-paths: src
       # Reports, per test file a pull request changes, how it fares against the base branch's
       # source. It never gates. `tests/Unit` boots nothing; no other directory is measured yet.
