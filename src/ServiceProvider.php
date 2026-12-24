@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\Bynder;
 
+use Illuminate\Contracts\Cache\Factory as CacheFactory;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\Bynder\Api\Client;
 
 /**
  * Service provider for the add-on.
@@ -40,13 +44,20 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Bind the settings, read afresh from config on each resolve so a changed
-     * config is seen.
+     * config is seen, and the API client built on them.
      */
     #[\Override]
     public function register(): void
     {
         // Build the settings from the config each time they are asked for
         $this->app->bind(Configuration::class, Configuration::fromConfig(...));
+
+        // Build the API client on the current settings, the HTTP factory and the default cache store
+        $this->app->bind(Client::class, fn (Application $app): Client => new Client(
+            $app->make(Configuration::class),
+            $app->make(HttpFactory::class),
+            $app->make(CacheFactory::class)->store(),
+        ));
     }
 
     /**

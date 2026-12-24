@@ -1,0 +1,24 @@
+{
+    "photographer": {
+        "id": "11111111-0000-4000-8000-000000000001",
+        "name": "photographer",
+        "label": "Photographer",
+        "type": "text",
+        "options": []
+    },
+    "department": {
+        "id": "22222222-0000-4000-8000-000000000002",
+        "name": "department",
+        "label": "Department",
+        "type": "select",
+        "options": [
+            { "id": "33333333-0000-4000-8000-000000000003", "name": "communications", "label": "Communications" },
+            { "id": "44444444-0000-4000-8000-000000000004", "name": "marketing" },
+            { "name": "no-id" },
+            "not an option"
+        ]
+    },
+    "unnamed": {
+        "id": "55555555-0000-4000-8000-000000000005"
+    }
+}

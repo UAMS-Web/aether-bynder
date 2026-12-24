@@ -53,10 +53,7 @@ final readonly class Configuration
      */
     public function has(string $key): bool
     {
-        // Count only a string with something other than whitespace in it
-        $value = $this->settings[$key] ?? null;
-
-        return is_string($value) && trim($value) !== '';
+        return $this->value($key) !== null;
     }
 
     /**
@@ -113,6 +110,90 @@ final readonly class Configuration
         $clientMissing = array_intersect($missing, [self::VARIABLES['client_id'], self::VARIABLES['client_secret']]) !== [];
 
         throw MissingConfiguration::forVariables($missing, $clientMissing);
+    }
+
+    /**
+     * A setting's value with surrounding whitespace removed, or null when it is not set.
+     *
+     * @param  string  $key  The setting, one of the keys of `VARIABLES`.
+     * @return ?string The trimmed value, or null.
+     */
+    public function value(string $key): ?string
+    {
+        // Count only a string with something other than whitespace in it
+        $value = $this->settings[$key] ?? null;
+        $trimmed = is_string($value) ? trim($value) : '';
+
+        return $trimmed === '' ? null : $trimmed;
+    }
+
+    /**
+     * Whether the connection authenticates with a permanent token rather than the OAuth client.
+     *
+     * @return bool True when a permanent token is set.
+     */
+    public function usesPermanentToken(): bool
+    {
+        return $this->has('permanent_token');
+    }
+
+    /**
+     * The portal's base URL, built from the domain over HTTPS.
+     *
+     * A scheme or trailing slashes given with the domain are dropped, so
+     * `https://example.bynder.com/` and `example.bynder.com` give the same URL.
+     *
+     * @return string The base URL, such as `https://example.bynder.com`.
+     */
+    public function baseUrl(): string
+    {
+        // Strip a scheme and any trailing slashes from the domain
+        $domain = (string) $this->value('domain');
+        $domain = (string) preg_replace('#^https?://#i', '', $domain);
+
+        return 'https://'.rtrim($domain, '/');
+    }
+
+    /**
+     * How many times a rate-limited or transient request is retried.
+     *
+     * @return int A whole number, 0 or more; 3 when the setting is not one.
+     */
+    public function retries(): int
+    {
+        return $this->wholeNumber('retries', 3);
+    }
+
+    /**
+     * The first wait before a retry, in milliseconds.
+     *
+     * @return int A whole number, 0 or more; 1000 when the setting is not one.
+     */
+    public function backoffMs(): int
+    {
+        return $this->wholeNumber('backoff_ms', 1000);
+    }
+
+    /**
+     * Read a setting as a whole number of 0 or more.
+     *
+     * @param  string  $key  The setting.
+     * @param  int  $default  The number used when the setting is absent or not a whole number.
+     * @return int The setting's number, or the default.
+     */
+    private function wholeNumber(string $key, int $default): int
+    {
+        // Accept an integer, or a string of digits as an environment variable gives
+        $value = $this->settings[$key] ?? null;
+        if (is_int($value) && $value >= 0) {
+            return $value;
+        }
+
+        if (is_string($value) && preg_match('/^\s*(\d+)\s*$/', $value, $matches) === 1) {
+            return (int) $matches[1];
+        }
+
+        return $default;
     }
 
     /**
