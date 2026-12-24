@@ -6,8 +6,8 @@ The add-on's settings, in `config/aether-bynder.php`. Each is read from an envir
 | `client_id` | `BYNDER_CLIENT_ID` | an OAuth 2.0 client id | none | Identifies the portal's app registration. Required unless `permanent_token` is set. |
 | `client_secret` | `BYNDER_CLIENT_SECRET` | an OAuth 2.0 client secret | none | Authenticates the app registration. Required unless `permanent_token` is set. |
 | `permanent_token` | `BYNDER_PERMANENT_TOKEN` | a permanent token | none | Used in place of the client id and secret. Optional. |
-| `grant` | `BYNDER_GRANT` | `client_credentials` or `authorization_code` | `client_credentials` | How the client id and secret sign in when no permanent token is set; `authorization_code` is for a portal that allows only that grant, and needs a person to sign in from the Bynder utility. |
 | `container` | `BYNDER_CONTAINER` | an asset container handle | none | The asset container the add-on uses by default. Optional. |
+| `grant` | `BYNDER_GRANT` | `client_credentials` or `authorization_code` | `client_credentials` | How the client id and secret sign in when no permanent token is set; `authorization_code` is for a portal that allows only that grant, and needs a person to sign in from the Bynder utility. |
 | `retries` | `BYNDER_RETRIES` | a whole number, 0 or more | `3` | How many times a request is retried after a rate-limit (HTTP 429), a transient server error (HTTP 500, 502, 503 or 504) or a failed connection. |
 | `backoff_ms` | `BYNDER_BACKOFF_MS` | a whole number of milliseconds | `1000` | The first wait before a retry; it doubles on each further retry, and a `Retry-After` header from Bynder takes its place. |
 

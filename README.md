@@ -31,8 +31,8 @@ Every setting is read from an environment variable. The portal address and the c
 | `client_id` | `BYNDER_CLIENT_ID` | The OAuth 2.0 client id of the portal's app registration. Required unless `BYNDER_PERMANENT_TOKEN` is set. |
 | `client_secret` | `BYNDER_CLIENT_SECRET` | The OAuth 2.0 client secret. Required unless `BYNDER_PERMANENT_TOKEN` is set. |
 | `permanent_token` | `BYNDER_PERMANENT_TOKEN` | A permanent token, used in place of the client id and secret. Optional. |
-| `grant` | `BYNDER_GRANT` | How the client id and secret sign in when no permanent token is set: `client_credentials`, or `authorization_code` for a portal that allows only that grant (see *Signing in with an authorization code* below). Default `client_credentials`. |
 | `container` | `BYNDER_CONTAINER` | The handle of the Statamic asset container the add-on uses by default. Optional. |
+| `grant` | `BYNDER_GRANT` | How the client id and secret sign in when no permanent token is set: `client_credentials`, or `authorization_code` for a portal that allows only that grant (see *Signing in with an authorization code* below). Default `client_credentials`. |
 | `retries` | `BYNDER_RETRIES` | How many times a request is retried after a rate-limit (HTTP 429), a transient server error (HTTP 500, 502, 503 or 504) or a failed connection. Default `3`. |
 | `backoff_ms` | `BYNDER_BACKOFF_MS` | The first wait before a retry, in milliseconds; it doubles on each further retry, and a `Retry-After` header from Bynder takes its place. Default `1000`. |
 

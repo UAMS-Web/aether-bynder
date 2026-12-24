@@ -35,16 +35,17 @@ return [
     // A permanent token, used in place of the client id and secret. Optional.
     'permanent_token' => env('BYNDER_PERMANENT_TOKEN'),
 
+
+    // The handle of the Statamic asset container the add-on uses by default.
+    // Optional: the connection is configured without it.
+    'container' => env('BYNDER_CONTAINER'),
+
     // How the OAuth client signs in when no permanent token is set:
     // `client_credentials` (the default) or `authorization_code`, for a portal
     // that allows only the authorization-code grant. With
     // `authorization_code`, a person signs in to Bynder from the Bynder
     // utility, and the refresh token is kept encrypted in the cache store.
     'grant' => env('BYNDER_GRANT', 'client_credentials'),
-
-    // The handle of the Statamic asset container the add-on uses by default.
-    // Optional: the connection is configured without it.
-    'container' => env('BYNDER_CONTAINER'),
 
     // How many times a request is retried after a rate-limit (HTTP 429) or a
     // transient server answer (HTTP 500, 502, 503 or 504, or no connection)
