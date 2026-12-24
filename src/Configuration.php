@@ -11,6 +11,10 @@ namespace UAMSWeb\Aether\Bynder;
  * permanent token or both halves of the OAuth client are set. The default
  * asset container is reported but is not needed for the connection. A value
  * that is not a string, or is blank, counts as not set.
+ *
+ * Without a permanent token the OAuth client signs in with its client
+ * credentials, unless `grant` is `authorization_code`: a person then signs in
+ * to Bynder from the Bynder utility (UAMS-Web/aether-bynder#23).
  */
 final readonly class Configuration
 {
@@ -135,6 +139,19 @@ final readonly class Configuration
     public function usesPermanentToken(): bool
     {
         return $this->has('permanent_token');
+    }
+
+    /**
+     * Whether the OAuth client signs in with the authorization code a person
+     * grants in the browser, rather than with its client credentials.
+     *
+     * @return bool True when no permanent token is set and `grant` is `authorization_code`, in any case.
+     */
+    public function usesAuthorizationCode(): bool
+    {
+        $grant = $this->value('grant');
+
+        return $grant !== null && ! $this->usesPermanentToken() && strtolower($grant) === 'authorization_code';
     }
 
     /**

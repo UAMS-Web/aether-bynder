@@ -16,6 +16,9 @@
 # (`api/v4/metaproperties/`) and fields carry, and `thul`, `webimage` and `limitedrights` are field names in
 # Bynder's media answers (`thumbnails.thul`, `thumbnails.webimage`, `property_limitedrights`); all are names
 # that cannot be reworded (american-english-prose, first category; UAMS-Web/aether-bynder#5).
+# `assetbank` is the middle of Bynder's OAuth scope `meta.assetbank:read`, which the authorization-code
+# sign-in asks for and the docs name; a scope cannot be reworded (american-english-prose, first category;
+# UAMS-Web/aether-bynder#23).
 absint
 ABSPATH
 acfcdt
@@ -53,6 +56,7 @@ arpoisoncenter
 Arrayable
 arthroplasty
 assertable
+assetbank
 augmentable
 authorizable
 autoloaded

@@ -32,12 +32,22 @@ Every setting is read from an environment variable. The portal address and the c
 | `client_secret` | `BYNDER_CLIENT_SECRET` | The OAuth 2.0 client secret. Required unless `BYNDER_PERMANENT_TOKEN` is set. |
 | `permanent_token` | `BYNDER_PERMANENT_TOKEN` | A permanent token, used in place of the client id and secret. Optional. |
 | `container` | `BYNDER_CONTAINER` | The handle of the Statamic asset container the add-on uses by default. Optional. |
+| `grant` | `BYNDER_GRANT` | How the client id and secret sign in when no permanent token is set: `client_credentials`, or `authorization_code` for a portal that allows only that grant (see *Signing in with an authorization code* below). Default `client_credentials`. |
 | `retries` | `BYNDER_RETRIES` | How many times a request is retried after a rate-limit (HTTP 429), a transient server error (HTTP 500, 502, 503 or 504) or a failed connection. Default `3`. |
 | `backoff_ms` | `BYNDER_BACKOFF_MS` | The first wait before a retry, in milliseconds; it doubles on each further retry, and a `Retry-After` header from Bynder takes its place. Default `1000`. |
 
 **Waits in a web request are bounded.** In a Control Panel or other web request no single wait before a retry is longer than 30 seconds: a doubling wait is cut to 30 seconds, and a `Retry-After` longer than that ends the request at once with the rate-limit or unavailable error, rather than holding it open past the web server's timeout. A console command or a queued job waits as long as Bynder asks. The 30 seconds are a chosen bound, not a measured Bynder limit.
 
 The connection is configured once `BYNDER_DOMAIN` is set together with either `BYNDER_PERMANENT_TOKEN` or both `BYNDER_CLIENT_ID` and `BYNDER_CLIENT_SECRET`. The **Bynder** utility in the Control Panel (Utilities, then Bynder) reports whether it is, and lists each variable as set or not set without showing any value. Statamic grants the utility through the `access bynder utility` permission.
+
+### Signing in with an authorization code
+
+A portal whose app allows neither a permanent token nor the client-credentials grant needs a person to sign in to Bynder in the browser. Set `BYNDER_GRANT=authorization_code` with `BYNDER_CLIENT_ID` and `BYNDER_CLIENT_SECRET`, then:
+
+1. In the portal's app registration, add the redirect URI the **Bynder** utility shows: the Control Panel's `utilities/bynder/callback` route, such as `https://example.edu/cp/utilities/bynder/callback`. Give the app the `offline`, `asset:read` and `meta.assetbank:read` scopes the sign-in asks for.
+2. In the utility, choose **Sign in to Bynder**, and sign in on the portal's page. Bynder returns to the utility, which reports the sign-in.
+
+The return carries a `state` value the sign-in started with, kept in the person's session and used once; a return without it stores nothing. The add-on keeps Bynder's refresh token encrypted with the application key in the cache store, per portal and client, and uses it for access tokens, keeping a new refresh token whenever Bynder sends one. Clearing the cache or changing the application key loses the sign-in, and a refresh token Bynder refuses is dropped; either way the utility asks for a new sign-in. No code or token appears in a log, an error message or the utility. A permanent token, when set, is used instead.
 
 The utility links to the asset browser's test page (Utilities, then Bynder, then **Open the Bynder asset browser**), where the browser can be tried before a fieldtype embeds it: it searches Bynder by keyword, tag and type, pages through the results, and lists the Bynder ids of the assets chosen. It imports nothing. The page and the search it calls are routes of the utility, so the same permission covers them.
 
