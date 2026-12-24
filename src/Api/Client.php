@@ -121,7 +121,7 @@ final readonly class Client
             'response_type' => 'code',
             'scope' => implode(' ', self::SIGN_IN_SCOPES),
             'state' => $state,
-        ], '', '&', PHP_QUERY_RFC3986);
+        ], arg_separator: '&', encoding_type: PHP_QUERY_RFC3986);
     }
 
     /**

@@ -14,3 +14,6 @@ declare(strict_types=1);
 use UAMSWeb\Aether\Bynder\Tests\TestCase;
 
 pest()->extend(TestCase::class)->in('Integration');
+
+// The API client's test helpers, declared once for every worker
+require_once __DIR__.'/Integration/Api/helpers.php';

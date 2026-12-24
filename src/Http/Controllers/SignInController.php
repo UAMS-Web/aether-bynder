@@ -107,6 +107,9 @@ final readonly class SignInController
     {
         $url = cp_route('utilities.bynder.callback');
 
+        // `cp_route` returns the URL as a string once the route is registered, which the routes are
+        // before any request reaches this controller; the empty fallback only satisfies its mixed type
+        // @pest-mutate-ignore: EmptyStringToNotEmpty
         return is_string($url) ? $url : '';
     }
 

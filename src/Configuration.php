@@ -149,7 +149,9 @@ final readonly class Configuration
      */
     public function usesAuthorizationCode(): bool
     {
-        return ! $this->usesPermanentToken() && strtolower($this->value('grant') ?? '') === 'authorization_code';
+        $grant = $this->value('grant');
+
+        return $grant !== null && ! $this->usesPermanentToken() && strtolower($grant) === 'authorization_code';
     }
 
     /**

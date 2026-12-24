@@ -221,6 +221,27 @@ it('does not accept the same callback twice', function (): void {
     expect(is_array($result) ? $result['succeeded'] : null)->toBeFalse();
 });
 
+it('refuses an empty state or an empty code passed straight to the controller', function (array $session, array $query, string $message): void {
+    // Build the callback request without the middleware that turns empty strings into null
+    Http::fake();
+    $request = Illuminate\Http\Request::create('/callback', 'GET', $query);
+    $request->setLaravelSession(app('session.store'));
+    foreach ($session as $key => $value) {
+        $request->session()->put($key, $value);
+    }
+
+    // Call the controller
+    app(SignInController::class)->callback($request);
+
+    // Expect no exchange, nothing stored, and the matching message
+    Http::assertNothingSent();
+    expect(app(RefreshTokens::class)->get())->toBeNull()
+        ->and(bsiResult())->toBe(['succeeded' => false, 'message' => $message]);
+})->with([
+    'an empty state on both sides' => [[SignInController::STATE_KEY => ''], ['state' => '', 'code' => 'code-value'], 'The Bynder sign-in could not be confirmed, so nothing was stored. Start it again from this page.'],
+    'an empty code' => [[SignInController::STATE_KEY => 'state-value'], ['state' => 'state-value', 'code' => ''], 'Bynder did not complete the sign-in, so nothing was stored.'],
+]);
+
 it('stores nothing when Bynder sends an error or no code', function (array $query): void {
     // Return from Bynder with the right state and no usable code
     Http::fake();

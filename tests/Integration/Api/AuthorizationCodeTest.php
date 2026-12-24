@@ -14,6 +14,7 @@ use UAMSWeb\Aether\Bynder\Api\Exceptions\RateLimited;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
 use UAMSWeb\Aether\Bynder\Api\RefreshTokens;
 use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\MissingConfiguration;
 
 /**
  * The client on a portal set to the authorization-code grant
@@ -132,15 +133,33 @@ it('keeps the refresh token in the cache only encrypted', function (): void {
         ->and(is_string($stored) ? decrypt($stored, false) : null)->toBe('refresh-plain-value');
 });
 
-it('drops a stored refresh token it cannot decrypt', function (): void {
+it('reads no sign-in from a stored value that is not a string', function (): void {
+    // Store a number where the token belongs
+    $key = 'aether-bynder.refresh-token.'.hash('sha256', "https://portal.example.test\nclient-id-value");
+    Cache::forever($key, 42);
+
+    // Expect no sign-in
+    expect(app(RefreshTokens::class)->get())->toBeNull();
+});
+
+it('reads no sign-in from an empty refresh token', function (): void {
+    // Store an empty token, encrypted
+    app(RefreshTokens::class)->put('');
+
+    // Expect no sign-in
+    expect(app(RefreshTokens::class)->get())->toBeNull()
+        ->and(app(RefreshTokens::class)->has())->toBeFalse();
+});
+
+it('drops a stored refresh token it cannot decrypt', function (string $stored): void {
     // Store something the application key did not encrypt
     $key = 'aether-bynder.refresh-token.'.hash('sha256', "https://portal.example.test\nclient-id-value");
-    Cache::forever($key, 'not encrypted');
+    Cache::forever($key, $stored);
 
     // Expect no sign-in, and the value gone
     expect(app(RefreshTokens::class)->get())->toBeNull()
         ->and(Cache::has($key))->toBeFalse();
-});
+})->with(['not encrypted' => ['not encrypted'], 'empty' => ['']]);
 
 it('refuses the exchange when Bynder sends no refresh token, and stores nothing', function (array $answer, int $status, string $message): void {
     // Answer the exchange without both tokens, or refuse it
@@ -155,16 +174,18 @@ it('refuses the exchange when Bynder sends no refresh token, and stores nothing'
     }
 
     expect($thrown?->getMessage())->toBe($message)
+        ->and($thrown?->getCode())->toBe($status === 200 ? 0 : $status)
         ->and($thrown?->getMessage())->not->toContain('code-value')
         ->and(app(RefreshTokens::class)->get())->toBeNull();
 })->with([
+    'an empty access token' => [['access_token' => '', 'refresh_token' => 'refresh-1'], 200, "Bynder's token endpoint answered the sign-in without an access token and a refresh token. Check BYNDER_CLIENT_ID, BYNDER_CLIENT_SECRET, the redirect URI registered for the portal's app, and that it may grant the offline scope."],
     'no refresh token' => [['access_token' => 'access-1', 'expires_in' => 3600], 200, "Bynder's token endpoint answered the sign-in without an access token and a refresh token. Check BYNDER_CLIENT_ID, BYNDER_CLIENT_SECRET, the redirect URI registered for the portal's app, and that it may grant the offline scope."],
     'no access token' => [['refresh_token' => 'refresh-1'], 200, "Bynder's token endpoint answered the sign-in without an access token and a refresh token. Check BYNDER_CLIENT_ID, BYNDER_CLIENT_SECRET, the redirect URI registered for the portal's app, and that it may grant the offline scope."],
     'an empty refresh token' => [['access_token' => 'access-1', 'refresh_token' => ''], 200, "Bynder's token endpoint answered the sign-in without an access token and a refresh token. Check BYNDER_CLIENT_ID, BYNDER_CLIENT_SECRET, the redirect URI registered for the portal's app, and that it may grant the offline scope."],
     'a refused code' => [['error' => 'invalid_grant'], 400, "Bynder's token endpoint refused the sign-in with HTTP 400. Check BYNDER_CLIENT_ID, BYNDER_CLIENT_SECRET, the redirect URI registered for the portal's app, and that it may grant the offline scope."],
 ]);
 
-it('raises a rate-limit or a transient answer to the exchange as such', function (int $status, string $class): void {
+it('raises a rate-limit or a transient answer to the exchange as such', function (int $status, string $class, string $message): void {
     // Answer the exchange with a rate-limit or a server error
     Http::fake([bacTokenUrl() => Http::response([], $status)]);
 
@@ -177,11 +198,30 @@ it('raises a rate-limit or a transient answer to the exchange as such', function
     }
 
     expect($thrown instanceof Throwable ? $thrown::class : null)->toBe($class)
+        ->and($thrown?->getMessage())->toBe($message)
         ->and(app(RefreshTokens::class)->get())->toBeNull();
 })->with([
-    'rate-limited' => [429, RateLimited::class],
-    'unavailable' => [503, ServerUnavailable::class],
+    'rate-limited' => [429, RateLimited::class, 'Bynder rate-limited the request for v6/authentication/oauth2/token after 0 retries. Bynder pauses a client that exceeds its limit; try again in a few minutes.'],
+    'unavailable' => [503, ServerUnavailable::class, 'Bynder was unavailable for v6/authentication/oauth2/token after 0 retries (last: HTTP 503).'],
 ]);
+
+it('fails on missing settings before the exchange, and sends nothing', function (): void {
+    // Leave out the client secret
+    config()->set('aether-bynder.client_secret');
+    Http::fake();
+
+    // Complete the sign-in
+    $thrown = null;
+    try {
+        app(Client::class)->completeSignIn('code-value', 'https://cms.example.test/cp/utilities/bynder/callback');
+    } catch (MissingConfiguration $missingConfiguration) {
+        $thrown = $missingConfiguration;
+    }
+
+    // Expect the missing variable named, and no request
+    expect($thrown?->getMessage())->toContain('BYNDER_CLIENT_SECRET');
+    Http::assertNothingSent();
+});
 
 it('raises a failed connection to the exchange as unavailable, without the code, and stores nothing', function (): void {
     // Fail the connection to the token endpoint
@@ -197,7 +237,7 @@ it('raises a failed connection to the exchange as unavailable, without the code,
 
     // Expect the typed error with no code in it, and no sign-in kept
     expect($thrown instanceof Throwable ? $thrown::class : null)->toBe(ServerUnavailable::class)
-        ->and($thrown?->getMessage())->not->toContain('code-value')
+        ->and($thrown?->getMessage())->toBe('Bynder was unavailable for v6/authentication/oauth2/token after 0 retries (last: no connection).')
         ->and($thrown?->getPrevious())->toBeNull()
         ->and(app(RefreshTokens::class)->get())->toBeNull();
 });
@@ -336,6 +376,51 @@ it('uses the access token a concurrent refresh cached rather than refreshing aga
         ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
 });
 
+it('refreshes with the newer sign-in when the access token a concurrent refresh cached is empty', function (): void {
+    // Store a sign-in, and have the refresh refused after another request stored a newer one and an empty access token
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => function (Request $request) {
+            if (($request->data()['refresh_token'] ?? null) === 'refresh-1') {
+                app(RefreshTokens::class)->put('refresh-2');
+                Cache::put('aether-bynder.access-token.'.hash('sha256', "https://portal.example.test\nclient-id-value").'.authorization-code', '', 600);
+
+                return Http::response(['error' => 'invalid_grant'], 400);
+            }
+
+            return Http::response(['access_token' => 'access-2', 'expires_in' => 3600]);
+        },
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect a second refresh, and its access token used
+    expect(bacRequests('/oauth2/token'))->toHaveCount(2)
+        ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-2']);
+});
+
+it('refreshes again a minute before the access token expires', function (int $elapsed, int $refreshes): void {
+    // Store a sign-in, and answer every refresh and search
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => Http::response(['access_token' => 'access-1', 'expires_in' => 3600]),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search, wait, and search again
+    app(Client::class)->searchMedia();
+    test()->travel($elapsed)->seconds();
+    app(Client::class)->searchMedia();
+
+    // Expect a second refresh only once the token is within a minute of expiring
+    expect(bacRequests('/oauth2/token'))->toHaveCount($refreshes);
+})->with([
+    'well before' => [3539, 1],
+    'within the minute' => [3541, 2],
+]);
+
 it('tries a newer sign-in only once, and leaves one it did not send', function (): void {
     // Store a sign-in, and have every refresh refused while another request keeps storing newer ones
     app(RefreshTokens::class)->put('refresh-1');
@@ -384,6 +469,7 @@ it('keeps the sign-in when the refresh fails for another reason', function (int 
     'unavailable' => [503, null, ServerUnavailable::class],
     'forbidden' => [403, null, AuthenticationFailed::class],
     'no access token' => [200, ['token_type' => 'bearer'], AuthenticationFailed::class],
+    'an empty access token' => [200, ['access_token' => ''], AuthenticationFailed::class],
 ]);
 
 it('refreshes once when Bynder refuses the access token, and names the sign-in when it refuses again', function (): void {

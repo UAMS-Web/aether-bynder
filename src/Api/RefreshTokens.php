@@ -34,11 +34,11 @@ final readonly class RefreshTokens
     {
         // Read the encrypted token, if any
         $stored = $this->cache->get($this->key());
-        if (! is_string($stored) || $stored === '') {
+        if (! is_string($stored)) {
             return null;
         }
 
-        // Decrypt it; one the key cannot open is dropped, so the utility asks for a new sign-in
+        // Decrypt it; one the key cannot open, an empty one included, is dropped, so the utility asks for a new sign-in
         try {
             $token = Crypt::decryptString($stored);
         } catch (DecryptException) {
