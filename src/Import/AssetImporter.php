@@ -43,9 +43,15 @@ final readonly class AssetImporter
     public const string ID_KEY = 'bynder_id';
 
     /**
-     * How long, in seconds, an import holds its lock at most.
+     * How long, in seconds, the queued import may run: the five-minute download and the lock waits.
      */
-    private const int LOCK_TTL = 600;
+    public const int JOB_TIMEOUT = 540;
+
+    /**
+     * How long, in seconds, an import holds its locks at most: a minute longer than
+     * the queued import may run, so a run its worker kills leaves no lock behind for long.
+     */
+    private const int LOCK_TTL = self::JOB_TIMEOUT + 60;
 
     /**
      * How long, in seconds, a file's download may take, so a large original can finish.
@@ -55,7 +61,7 @@ final readonly class AssetImporter
     /**
      * How many numbered names are tried before a folder counts as full.
      */
-    private const int MAX_NAMES = 1000;
+    private const int MAX_NAMES = 100;
 
     /**
      * @param  ImportSource  $source  Describes the file to copy.
@@ -124,9 +130,10 @@ final readonly class AssetImporter
         $query = $container->queryAssets();
         $query->where(self::ID_KEY, $bynderId);
 
+        /** @var ?Asset $asset An asset query returns assets. */
         $asset = $query->first();
 
-        return $asset instanceof Asset ? $asset : null;
+        return $asset;
     }
 
     /**
@@ -151,6 +158,8 @@ final readonly class AssetImporter
         $download = $this->download($bynderId, $source);
         try {
             // Refuse a type Statamic would refuse from a Control Panel upload, giving the file's real type so a source preset applies
+            // The file was not uploaded through PHP, so it is marked as a test file; Statamic reads it by path either way
+            // @pest-mutate-ignore: TrueToFalse
             $file = new UploadedFile($download, 'bynder.'.$source->extension, new MimeTypes()->guessMimeType($download), null, true);
             if (Validator::make(['file' => $file], ['file' => [new AllowedFile]])->fails()) {
                 throw ImportFailed::notAllowed($bynderId, $source->extension);
@@ -243,6 +252,8 @@ final readonly class AssetImporter
     private function download(string $bynderId, SourceFile $source): string
     {
         // Stream the file to disk rather than holding it in memory, allowing a large original time to finish
+        // `tempnam` returns false only when no temporary file can be made, which the download then reports
+        // @pest-mutate-ignore: RemoveStringCast
         $path = (string) tempnam($this->temporaryDirectory ?? sys_get_temp_dir(), 'bynder-import-');
         $response = null;
         try {

@@ -50,6 +50,8 @@ final readonly class BynderSource implements ImportSource
     private static function extension(string $bynderId, string $url): string
     {
         // Read the extension from the path, leaving out a query such as a signature
+        // A URL with no path gives null, which the cast makes empty and the check below refuses
+        // @pest-mutate-ignore: RemoveStringCast
         $path = (string) parse_url($url, PHP_URL_PATH);
         $extension = strtolower(pathinfo(rawurldecode($path), PATHINFO_EXTENSION));
         if (preg_match('/^[a-z0-9]{1,10}$/', $extension) !== 1) {

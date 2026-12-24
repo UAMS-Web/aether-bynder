@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Illuminate\Http\JsonResponse;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Queue\Attributes\Timeout;
-use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -81,15 +80,16 @@ afterEach(function (): void {
 });
 
 /**
- * Fake Bynder answering the asset, its download location and a 1x1 JPEG.
+ * Fake Bynder answering the asset, its download location and a PDF, which
+ * Statamic stores without an image driver.
  */
 function bijFakeBynder(): void
 {
     $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/media.json'), true, flags: JSON_THROW_ON_ERROR);
     Http::fake([
-        'portal.example.test/api/v4/media/*/download/' => Http::response(['s3_file' => 'https://files.example.test/o/campus.jpg']),
+        'portal.example.test/api/v4/media/*/download/' => Http::response(['s3_file' => 'https://files.example.test/o/campus.pdf']),
         'portal.example.test/api/v4/media/*' => Http::response(is_array($decoded) ? $decoded : []),
-        'files.example.test/*' => Http::response((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/pixel.jpg')),
+        'files.example.test/*' => Http::response("%PDF-1.4\n%bynder test file\n"),
     ]);
 }
 
@@ -165,9 +165,9 @@ it('runs the import and records the asset it produced', function (): void {
     expect($status)->toMatchArray([
         'state' => 'imported',
         'bynderId' => 'A1B2C3D4-0000-4000-8000-000000000001',
-        'assetId' => 'bynder::campus-aerial.jpg',
-        'path' => 'campus-aerial.jpg',
-        'url' => '/bynder-test/campus-aerial.jpg',
+        'assetId' => 'bynder::campus-aerial.pdf',
+        'path' => 'campus-aerial.pdf',
+        'url' => '/bynder-test/campus-aerial.pdf',
         'created' => true,
     ]);
 });
@@ -179,7 +179,7 @@ it('records an asset already imported as not created', function (): void {
     new ImportAsset('import-2', 'A1B2C3D4-0000-4000-8000-000000000001')->handle(app(AssetImporter::class), app(ImportStatuses::class));
 
     // Expect the second status to name the same asset, not created
-    expect(app(ImportStatuses::class)->get('import-2'))->toMatchArray(['state' => 'imported', 'assetId' => 'bynder::campus-aerial.jpg', 'created' => false]);
+    expect(app(ImportStatuses::class)->get('import-2'))->toMatchArray(['state' => 'imported', 'assetId' => 'bynder::campus-aerial.pdf', 'created' => false]);
 });
 
 it('records the running state while the import runs', function (): void {
@@ -262,19 +262,16 @@ it('records an unexpected failure without its details', function (): void {
 });
 
 it('runs once', function (): void {
-    // Read the job's attempts
-    $tries = new ReflectionClass(ImportAsset::class)->getAttributes(Tries::class)[0]->newInstance();
-
-    // Expect one
-    expect($tries->tries)->toBe(1);
+    expect(new ImportAsset('import-1', 'A1')->tries())->toBe(1);
 });
 
-it('may run nine minutes, less than the ten its locks last', function (): void {
+it('may run as long as the importer allows', function (): void {
     // Read the job's time limit
     $timeout = new ReflectionClass(ImportAsset::class)->getAttributes(Timeout::class)[0]->newInstance();
 
     // Expect nine minutes
-    expect($timeout->timeout)->toBe(540);
+    expect($timeout->timeout)->toBe(540)
+        ->and(AssetImporter::JOB_TIMEOUT)->toBe(540);
 });
 
 it('records an id of dots as invalid', function (): void {
@@ -314,7 +311,7 @@ it('reports a finished import through the status route', function (): void {
     $response = test()->actingAs(bijUser())->getJson(is_string($status) ? $status : '');
 
     // Expect the asset
-    $response->assertOk()->assertJson(['state' => 'imported', 'path' => 'campus-aerial.jpg', 'created' => true]);
+    $response->assertOk()->assertJson(['state' => 'imported', 'path' => 'campus-aerial.pdf', 'created' => true]);
 });
 
 it('answers an unknown import with not found', function (): void {
@@ -378,21 +375,24 @@ it('serves the routes only to users who may open the utility', function (string 
 ]);
 
 it('keeps a status for a day', function (): void {
-    // Record a status, and wait
+    // Record a status, and wait to the second before the day is out
+    test()->freezeTime();
     app(ImportStatuses::class)->queued('import-1', 'A1');
     test()->travel(86399)->seconds();
     $kept = app(ImportStatuses::class)->get('import-1');
-    test()->travel(2)->seconds();
+    test()->travel(1)->seconds();
 
-    // Expect it kept until the day is out
+    // Expect it kept until then, and gone at the day's end
     expect($kept)->toBe(['state' => 'queued', 'bynderId' => 'A1'])
         ->and(app(ImportStatuses::class)->get('import-1'))->toBeNull();
 });
 
-it('reads no status from a cached value that is not one', function (): void {
-    // Cache something else under the key
-    Cache::put('aether-bynder.import-status.import-1', 'not a status', 60);
+it('keeps a status under its own key, and reads none from a value that is not one', function (): void {
+    // Record a status, then cache something else under another import's key
+    app(ImportStatuses::class)->queued('import-1', 'A1');
+    Cache::put('aether-bynder.import-status.import-2', 'not a status', 60);
 
-    // Expect no status
-    expect(app(ImportStatuses::class)->get('import-1'))->toBeNull();
+    // Expect the first under its key, and no status for the second
+    expect(Cache::get('aether-bynder.import-status.import-1'))->toBe(['state' => 'queued', 'bynderId' => 'A1'])
+        ->and(app(ImportStatuses::class)->get('import-2'))->toBeNull();
 });

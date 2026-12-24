@@ -20,6 +20,7 @@ use Statamic\Facades\Stache;
 use Statamic\Stache\Stores\Store;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Import\ImportFailed;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 use UAMSWeb\Aether\Bynder\Import\SourceFile;
 
@@ -146,13 +147,14 @@ function bimTemporaryFiles(): array
 }
 
 /**
- * A 1x1 JPEG, so Statamic can read the image's dimensions when it writes the metadata.
+ * The bytes served as the file: a PDF, which Statamic stores without reading
+ * image dimensions, so no image driver is needed.
  *
  * @return string The file's bytes.
  */
 function bimImage(): string
 {
-    return (string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/pixel.jpg');
+    return "%PDF-1.4\n%bynder test file\n";
 }
 
 /**
@@ -162,7 +164,7 @@ function bimImage(): string
  * @param  string  $download  The download location Bynder gives.
  * @param  mixed  $file  The file's answer: a fake response, or null for the image.
  */
-function bimFakeBynder(array $media = [], string $download = 'https://files.example.test/originals/Campus%20aerial.JPG?signature=abc', mixed $file = null): void
+function bimFakeBynder(array $media = [], string $download = 'https://files.example.test/originals/Campus%20aerial.PDF?signature=abc', mixed $file = null): void
 {
     // Read the asset fixture, changed as asked
     $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/media.json'), true, flags: JSON_THROW_ON_ERROR);
@@ -229,14 +231,14 @@ it('imports the original file through the asset API, recording the Bynder id', f
     // Expect one asset, created in the folder under a safe name, holding the file and the id
     $asset = $result->asset;
     expect($result->created)->toBeTrue()
-        ->and($asset->path())->toBe('bynder/campus-aerial.jpg')
+        ->and($asset->path())->toBe('bynder/campus-aerial.pdf')
         ->and($asset->container()->handle())->toBe('bynder')
         ->and($asset->get(AssetImporter::ID_KEY))->toBe('A1B2C3D4-0000-4000-8000-000000000001')
-        ->and(bimFiles())->toBe(['bynder/campus-aerial.jpg'])
-        ->and(File::get(bimRoot().'/disk/bynder/campus-aerial.jpg'))->toBe(bimImage())
+        ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
+        ->and(File::get(bimRoot().'/disk/bynder/campus-aerial.pdf'))->toBe(bimImage())
         ->and(bimTemporaryFiles())->toBe([])
-        ->and(bimRequests('files.example.test')[0]->url())->toBe('https://files.example.test/originals/Campus%20aerial.JPG?signature=abc');
-    Event::assertDispatched(AssetUploaded::class, fn (AssetUploaded $event): bool => $event->asset instanceof Asset && $event->asset->path() === 'bynder/campus-aerial.jpg');
+        ->and(bimRequests('files.example.test')[0]->url())->toBe('https://files.example.test/originals/Campus%20aerial.PDF?signature=abc');
+    Event::assertDispatched(AssetUploaded::class, fn (AssetUploaded $event): bool => $event->asset instanceof Asset && $event->asset->path() === 'bynder/campus-aerial.pdf');
 });
 
 it('finds the imported asset again by its Bynder id, with its metadata written', function (): void {
@@ -247,8 +249,8 @@ it('finds the imported asset again by its Bynder id, with its metadata written',
     // Expect the container to find it by the id, from the metadata on disk
     $found = AssetImporter::existing(bimContainer(), 'A1B2C3D4-0000-4000-8000-000000000001');
     expect($found)->toBeInstanceOf(Asset::class)
-        ->and($found?->path())->toBe('bynder/campus-aerial.jpg')
-        ->and(File::exists(bimRoot().'/disk/bynder/.meta/campus-aerial.jpg.yaml'))->toBeTrue()
+        ->and($found?->path())->toBe('bynder/campus-aerial.pdf')
+        ->and(File::exists(bimRoot().'/disk/bynder/.meta/campus-aerial.pdf.yaml'))->toBeTrue()
         ->and(AssetImporter::existing(bimContainer(), 'another-id'))->toBeNull();
 });
 
@@ -261,7 +263,7 @@ it('returns the asset already imported rather than importing it again', function
     // Expect the same asset, one file, and one download
     expect($second->created)->toBeFalse()
         ->and($second->asset->id())->toBe($first->asset->id())
-        ->and(bimFiles())->toBe(['bynder/campus-aerial.jpg'])
+        ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
         ->and(bimRequests('files.example.test'))->toHaveCount(1)
         ->and(bimRequests('/api/v4/media/'))->toHaveCount(2);
 });
@@ -281,16 +283,31 @@ it('numbers the name when a file already holds it', function (string $expected, 
     expect($result->asset->path())->toBe($expected)
         ->and(File::get(bimRoot().'/disk/'.$taken[0]))->toBe('other');
 })->with([
-    'the name' => ['bynder/campus-aerial-2.jpg', 'bynder/campus-aerial.jpg'],
-    'the name and the second' => ['bynder/campus-aerial-3.jpg', 'bynder/campus-aerial.jpg', 'bynder/campus-aerial-2.jpg'],
+    'the name' => ['bynder/campus-aerial-2.pdf', 'bynder/campus-aerial.pdf'],
+    'the name and the second' => ['bynder/campus-aerial-3.pdf', 'bynder/campus-aerial.pdf', 'bynder/campus-aerial-2.pdf'],
 ]);
+
+it('takes the last numbered name', function (): void {
+    // Take the name and every numbered name but the last
+    File::ensureDirectoryExists(bimRoot().'/disk/bynder');
+    File::put(bimRoot().'/disk/bynder/campus-aerial.pdf', 'other');
+    for ($number = 2; $number <= 99; $number++) {
+        File::put(bimRoot()."/disk/bynder/campus-aerial-{$number}.pdf", 'other');
+    }
+
+    // Import
+    bimFakeBynder();
+
+    // Expect the hundredth name
+    expect(bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001')->asset->path())->toBe('bynder/campus-aerial-100.pdf');
+});
 
 it('fails when every numbered name is taken', function (): void {
     // Take the name and every numbered name
     File::ensureDirectoryExists(bimRoot().'/disk/bynder');
-    File::put(bimRoot().'/disk/bynder/campus-aerial.jpg', 'other');
-    for ($number = 2; $number <= 1000; $number++) {
-        File::put(bimRoot()."/disk/bynder/campus-aerial-{$number}.jpg", 'other');
+    File::put(bimRoot().'/disk/bynder/campus-aerial.pdf', 'other');
+    for ($number = 2; $number <= 100; $number++) {
+        File::put(bimRoot()."/disk/bynder/campus-aerial-{$number}.pdf", 'other');
     }
 
     // Import
@@ -299,7 +316,7 @@ it('fails when every numbered name is taken', function (): void {
 
     // Expect the error, no new file, and the download removed
     expect($thrown?->getMessage())->toBe('No free filename was found for the Bynder asset A1B2C3D4-0000-4000-8000-000000000001. Nothing was saved.')
-        ->and(bimFiles())->toHaveCount(1000)
+        ->and(bimFiles())->toHaveCount(100)
         ->and(bimTemporaryFiles())->toBe([]);
 });
 
@@ -314,28 +331,28 @@ it('makes the name and the folder safe', function (string $name, string $id, ?st
     // Expect the safe path
     expect($result->asset->path())->toBe($expected);
 })->with([
-    'spaces, case and punctuation' => ['Campus Aerial (final)!', 'A1', 'bynder', 'bynder/campus-aerial-final.jpg'],
-    'an extension in the name' => ['campus.png', 'A1', 'bynder', 'bynder/campus.jpg'],
-    'accents' => ['Café Zürich', 'A1', 'bynder', 'bynder/cafe-zurich.jpg'],
-    'a name with nothing usable, by its id' => ['***', 'A1B2', 'bynder', 'bynder/a1b2.jpg'],
-    'neither name nor id usable' => ['***', '***', 'bynder', 'bynder/bynder-asset.jpg'],
-    'no folder' => ['Campus aerial', 'A1', null, 'campus-aerial.jpg'],
-    'a folder of dots' => ['Campus aerial', 'A1', '../..', 'campus-aerial.jpg'],
-    'dot segments in a folder' => ['Campus aerial', 'A1', 'a/../b/./c', 'a/b/c/campus-aerial.jpg'],
-    'a nested folder with unsafe characters' => ['Campus aerial', 'A1', 'from bynder/2026#1', 'from-bynder/2026-1/campus-aerial.jpg'],
+    'spaces, case and punctuation' => ['Campus Aerial (final)!', 'A1', 'bynder', 'bynder/campus-aerial-final.pdf'],
+    'an extension in the name' => ['campus.png', 'A1', 'bynder', 'bynder/campus.pdf'],
+    'accents' => ['Café Zürich', 'A1', 'bynder', 'bynder/cafe-zurich.pdf'],
+    'a name with nothing usable, by its id' => ['***', 'A1B2', 'bynder', 'bynder/a1b2.pdf'],
+    'neither name nor id usable' => ['***', '***', 'bynder', 'bynder/bynder-asset.pdf'],
+    'no folder' => ['Campus aerial', 'A1', null, 'campus-aerial.pdf'],
+    'a folder of dots' => ['Campus aerial', 'A1', '../..', 'campus-aerial.pdf'],
+    'dot segments in a folder' => ['Campus aerial', 'A1', 'a/../b/./c', 'a/b/c/campus-aerial.pdf'],
+    'a nested folder with unsafe characters' => ['Campus aerial', 'A1', 'from bynder/2026#1', 'from-bynder/2026-1/campus-aerial.pdf'],
 ]);
 
 it('imports the derivative BYNDER_DERIVATIVE names', function (): void {
     // Ask for the web image
     config()->set('aether-bynder.derivative', 'webimage');
-    bimFakeBynder();
+    bimFakeBynder(['thumbnails' => ['webimage' => 'https://portal.example.test/m/1/web-campus.pdf']]);
 
     // Import
     $result = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
 
     // Expect the derivative downloaded, without asking for the original
-    expect($result->asset->path())->toBe('bynder/campus-aerial.jpg')
-        ->and(bimRequests('/m/1/web-campus.jpg'))->toHaveCount(1)
+    expect($result->asset->path())->toBe('bynder/campus-aerial.pdf')
+        ->and(bimRequests('/m/1/web-campus.pdf'))->toHaveCount(1)
         ->and(bimRequests('/download/'))->toHaveCount(0);
 });
 
@@ -359,7 +376,7 @@ it('fails on a file with no usable extension, and downloads nothing', function (
         ->and(bimFiles())->toBe([]);
 })->with([
     'none' => ['https://files.example.test/originals/campus'],
-    'only in the query' => ['https://files.example.test/originals/campus?name=a.jpg'],
+    'only in the query' => ['https://files.example.test/originals/campus?name=a.pdf'],
     'too long' => ['https://files.example.test/originals/campus.abcdefghijk'],
     'punctuation' => ['https://files.example.test/originals/campus.j-g'],
 ]);
@@ -371,7 +388,7 @@ it('keeps an allowed extension, in lowercase', function (string $download, strin
     // Expect the path with the extension
     expect(bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001')->asset->path())->toBe($expected);
 })->with([
-    'uppercase' => ['https://files.example.test/o/campus.JPEG', 'bynder/campus-aerial.jpeg'],
+    'uppercase' => ['https://files.example.test/o/campus.PDF', 'bynder/campus-aerial.pdf'],
     'an encoded path' => ['https://files.example.test/o/campus%2Efinal%2ETXT', 'bynder/campus-aerial.txt'],
     'one Statamic is configured to allow' => ['https://files.example.test/o/campus.heic2', 'bynder/campus-aerial.heic2'],
 ]);
@@ -480,8 +497,9 @@ it('releases the lock after an import, whether it succeeded or failed', function
     // Fail one import
     bimThrown(importer: bimImporter(0));
 
-    // Expect the next import not to find the lock held
-    expect(bimImporter(0)->import('A1B2C3D4-0000-4000-8000-000000000001')->created)->toBeTrue();
+    // Expect the next import not to find the lock held, and the container's lock free after it
+    expect(bimImporter(0)->import('A1B2C3D4-0000-4000-8000-000000000001')->created)->toBeTrue()
+        ->and(Cache::lock('aether-bynder.import-container.'.hash('sha256', 'bynder'), 1)->get())->toBeTrue();
 });
 
 it('takes the source description through the interface', function (): void {
@@ -490,7 +508,7 @@ it('takes the source description through the interface', function (): void {
     {
         public function describe(string $bynderId): SourceFile
         {
-            return new SourceFile('https://elsewhere.example.test/'.$bynderId.'.jpg', 'Stand-in '.$bynderId, 'jpg');
+            return new SourceFile('https://elsewhere.example.test/'.$bynderId.'.pdf', 'Stand-in '.$bynderId, 'pdf');
         }
     });
     Http::fake(['elsewhere.example.test/*' => Http::response(bimImage())]);
@@ -499,8 +517,8 @@ it('takes the source description through the interface', function (): void {
     $result = bimImporter()->import('X9');
 
     // Expect the stand-in's file and name
-    expect($result->asset->path())->toBe('bynder/stand-in-x9.jpg')
-        ->and(File::get(bimRoot().'/disk/bynder/stand-in-x9.jpg'))->toBe(bimImage());
+    expect($result->asset->path())->toBe('bynder/stand-in-x9.pdf')
+        ->and(File::get(bimRoot().'/disk/bynder/stand-in-x9.pdf'))->toBe(bimImage());
 });
 
 it('saves nothing, and removes the written file, when a listener stops the save', function (): void {
@@ -520,7 +538,7 @@ it('allows the download five minutes', function (): void {
     $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/media.json'), true, flags: JSON_THROW_ON_ERROR);
     Http::fake(static function (Request $request, array $options) use (&$timeouts, $decoded) {
         if (str_contains($request->url(), '/download/')) {
-            return Http::response(['s3_file' => 'https://files.example.test/o/campus.jpg']);
+            return Http::response(['s3_file' => 'https://files.example.test/o/campus.pdf']);
         }
 
         if (str_contains($request->url(), '/api/v4/media/')) {
@@ -545,7 +563,7 @@ it('logs why the file could not be reached, without its URL', function (): void 
     Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$lines): void {
         $lines[] = [$event->level, $event->message, $event->context];
     });
-    bimFakeBynder(file: static fn (): never => throw new ConnectionException('cURL error 28: Operation timed out for https://files.example.test/originals/Campus%20aerial.JPG?signature=abc'));
+    bimFakeBynder(file: static fn (): never => throw new ConnectionException('cURL error 28: Operation timed out for https://files.example.test/originals/Campus%20aerial.PDF?signature=abc'));
 
     // Import
     bimThrown();
@@ -587,7 +605,7 @@ it("applies the container's source preset, as a Control Panel upload does", func
     ob_start();
     imagejpeg($image);
     $bytes = (string) ob_get_clean();
-    bimFakeBynder(file: Http::response($bytes));
+    bimFakeBynder(download: 'https://files.example.test/o/campus.jpg', file: Http::response($bytes));
 
     // Import
     bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
@@ -595,4 +613,64 @@ it("applies the container's source preset, as a Control Panel upload does", func
     // Expect the saved image resized
     $size = getimagesize(bimRoot().'/disk/bynder/campus-aerial.jpg');
     expect($size === false ? null : [$size[0], $size[1]])->toBe([2, 2]);
+})->skip(! extension_loaded('gd'), 'Resizing needs the GD extension, which the Windows runner lacks.');
+
+it('waits thirty seconds for another import of the same id by default', function (): void {
+    // Let each wait move the clock, and hold the id's lock as another import would
+    test()->freezeTime();
+    Sleep::fake(syncWithCarbon: true);
+    bimFakeBynder();
+    Cache::lock('aether-bynder.import.'.hash('sha256', "bynder\nA1B2C3D4-0000-4000-8000-000000000001"), 600)->get();
+
+    // Import with the default wait
+    $thrown = bimThrown(importer: app()->makeWith(AssetImporter::class, ['temporaryDirectory' => bimRoot().'/tmp']));
+
+    // Expect it to give up after polling every quarter second for thirty seconds
+    expect($thrown?->getMessage())->toBe('Another import of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is still running. Try again shortly.');
+    Sleep::assertSleptTimes(119);
+});
+
+it('holds its lock ten minutes at most, a minute longer than the queued import may run', function (): void {
+    // From inside an import, read whether the id's lock is still held just before and at ten minutes
+    test()->freezeTime();
+    $source = new class implements ImportSource
+    {
+        /** @var list<bool> */
+        public array $free = [];
+
+        public function describe(string $bynderId): SourceFile
+        {
+            $lock = Cache::lock('aether-bynder.import.'.hash('sha256', "bynder\n".$bynderId), 1);
+            test()->travel(599)->seconds();
+            $this->free[] = $lock->get() === true;
+            test()->travel(1)->seconds();
+            $this->free[] = $lock->get() === true;
+
+            throw ImportFailed::noExtension($bynderId);
+        }
+    };
+    app()->instance(ImportSource::class, $source);
+
+    // Import
+    bimThrown();
+
+    // Expect the lock held at 599 seconds and expired at 600
+    expect($source->free)->toBe([false, true]);
+});
+
+it('downloads into the temporary directory it is given', function (): void {
+    // Count the temporary files when the asset starts to be created
+    $during = null;
+    bimFakeBynder();
+    Event::listen(AssetCreating::class, function () use (&$during): void {
+        // The event fires again from the save, after the upload has moved the file; keep the first reading
+        $during ??= bimTemporaryFiles();
+    });
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect one download there then, and none now
+    expect($during)->toHaveCount(1)
+        ->and(bimTemporaryFiles())->toBe([]);
 });

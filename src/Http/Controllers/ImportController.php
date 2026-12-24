@@ -35,9 +35,9 @@ final class ImportController extends CpController
      */
     public function store(Request $request, Configuration $configuration, ImportStatuses $statuses): JsonResponse
     {
-        // Accept one Bynder id
+        // Accept one Bynder id, which Laravel's middleware has trimmed
         $request->validate(['id' => ['required', 'string', 'max:255']]);
-        $bynderId = trim($request->string('id')->toString());
+        $bynderId = $request->string('id')->toString();
 
         // Import only into a container that exists, and that the user may upload to
         $handle = $configuration->value('container');
