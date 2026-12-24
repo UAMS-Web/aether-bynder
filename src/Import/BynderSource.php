@@ -6,6 +6,7 @@ namespace UAMSWeb\Aether\Bynder\Import;
 
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\Mapping\BynderMetadata;
 
 /**
  * Describes the original file of a Bynder asset, or the derivative that
@@ -35,7 +36,7 @@ final readonly class BynderSource implements ImportSource
             $url = $media->thumbnails[$derivative] ?? throw ImportFailed::noDerivative($bynderId, $derivative);
         }
 
-        return new SourceFile($url, $media->name, self::extension($bynderId, $url));
+        return new SourceFile($url, $media->name, self::extension($bynderId, $url), BynderMetadata::fromMedia($media));
     }
 
     /**

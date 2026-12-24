@@ -65,7 +65,26 @@ Imports run on the queue, so a large file does not hold up the request. Two rout
 - `POST` to `cp/utilities/bynder/imports` with the Bynder id as `id` answers HTTP 202 with the import's `id` and its `status` URL.
 - `GET` on that URL answers the import's `state` (`queued`, `running`, `imported` or `failed`), with the asset's `assetId`, `path`, `url` and whether it was `created`, or a `message` when it failed. A status is kept for a day.
 
-The import takes the file's description through the `UAMSWeb\Aether\Bynder\Import\ImportSource` interface, so another source can be bound in its place. Mapping Bynder's metadata onto the asset's fields is not part of an import.
+The import takes the file's description through the `UAMSWeb\Aether\Bynder\Import\ImportSource` interface, so another source can be bound in its place.
+
+### Mapping Bynder metadata onto asset fields
+
+An import fills the fields of the container's asset blueprint from Bynder's metadata, as two settings in `config/aether-bynder.php` name them (publish the file to change them). Each maps a field handle to a source: `name`, `description`, `copyright`, `tags`, or `property:<name>` for a metaproperty.
+
+- `mapping` is the default for every container: `title` from `name` and `caption` from `description`.
+- `container_mappings` holds a container's own mapping, keyed by its handle and laid over the default field by field. A field mapped to `null` drops a default:
+
+  ```php
+  'container_mappings' => [
+      'images' => ['creator' => 'property:photographer', 'title' => null],
+  ],
+  ```
+
+`php artisan aether-bynder:metaproperties` lists the portal's metaproperties with the source each is mapped by, and each option's name and label.
+
+- **Only a mapped field the blueprint has is written.** A Bynder value no mapping names is ignored, and so is a mapped field the blueprint lacks or a source with no value. A mapping entry that is not a field handle mapped to a known source (a mistyped source, say) is ignored with a warning in the log.
+- **A value an editor entered or cleared is kept.** The mapper records what it wrote to each field under `bynder_mapped` in the asset's data, and writes a field again only while it still holds that value, or while it is empty and was never written.
+- **Each value takes its field's shape.** A text, textarea or markdown field takes the values joined with a comma; a list or taggable field takes them as a list; a select, checkboxes, radio or button group field takes the values that match an option's key or label, ignoring case, and a select that allows custom values also takes the rest. Each value that matches no option is logged in a notice naming the container, the Bynder id and the field, and when none match the field is left as it is. A field of any other type (a toggle, a relationship, a date and so on) is left as it is, with a notice.
 
 The utility links to the asset browser's test page (Utilities, then Bynder, then **Open the Bynder asset browser**), where the browser can be tried before a fieldtype embeds it: it searches Bynder by keyword, tag and type, pages through the results, and lists the Bynder ids of the assets chosen. It imports nothing. The page and the search it calls are routes of the utility, so the same permission covers them.
 

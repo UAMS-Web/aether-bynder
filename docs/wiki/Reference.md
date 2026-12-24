@@ -19,6 +19,15 @@ The add-on's settings, in `config/aether-bynder.php`. Each is read from an envir
 
 **Importing an asset.** An import copies the original file (or the `derivative`) into the `container`, in the `folder`, through Statamic's asset API, and records the Bynder id as `bynder_id` in the asset's data. Importing an id again returns the asset already imported. The filename is the asset's name made safe (lowercase letters, digits and hyphens), or its id when the name gives nothing usable, numbered from `-2` when a file holds it. A failed download saves nothing, and a download may take five minutes. Only a file type Statamic allows to be uploaded is saved, and the container's source preset applies. Imports run on the queue: a `POST` to the utility's `imports` route with the Bynder id as `id` answers HTTP 202 with a `status` URL, which reports `queued`, `running`, `imported` (with the asset's `assetId`, `path`, `url` and `created`) or `failed` (with a `message`) for a day. Starting one needs the utility's permission and permission to upload to the container.
 
+**Mapping metadata onto asset fields.** These two settings are not environment variables: publish `config/aether-bynder.php` to change them.
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `mapping` | field handles mapped to sources | `title` from `name`, `caption` from `description` | Which Bynder value fills which field of the container's asset blueprint on import. |
+| `container_mappings` | mappings keyed by container handle | none | A container's own mapping, laid over `mapping` field by field; a field mapped to `null` drops a default. |
+
+A source is `name`, `description`, `copyright`, `tags`, or `property:<name>` for a metaproperty; `php artisan aether-bynder:metaproperties` lists the portal's metaproperties by source with their options. An entry naming any other source is ignored with a warning in the log. Only a mapped field the blueprint has is written. A value an editor entered or cleared is kept: what the mapper wrote is recorded under `bynder_mapped`, and a field is written again only while it still holds that value, or while it is empty and was never written. A text, textarea or markdown field takes the values joined with a comma; a list or taggable field takes them as a list; an option field (select, checkboxes, radio, button group) takes the values matching an option's key or label, ignoring case, plus the rest for a select that allows custom values, and logs a notice for each value matching no option, leaving the field as it is when none match. A field of any other type is left as it is, with a notice.
+
 The **Bynder** utility in the Control Panel reports whether the connection is configured and lists each variable as set or not set, never its value. It links to the asset browser's test page, which searches Bynder by keyword, tags (separated by commas) and type, 24 assets a page, and lists the Bynder ids of the assets chosen; a failed search shows a message that names no setting, and the reason goes to the log as a warning.
 
 ## Example

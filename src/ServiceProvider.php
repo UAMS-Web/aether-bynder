@@ -9,6 +9,7 @@ use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
+use UAMSWeb\Aether\Bynder\Console\ListMetaproperties;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
@@ -66,13 +67,17 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
-     * Boot the add-on once Statamic has booted: register the Bynder utility,
+     * Boot the add-on once Statamic has booted: register the console command
+     * that lists the portal's metaproperties, and the Bynder utility,
      * which reports whether the connection is configured and, for an
      * authorization-code portal, whether someone has signed in, with the asset
      * browser's test page and search and the sign-in as its routes.
      */
     public function bootAddon(): void
     {
+        // List the portal's metaproperties, to help write a mapping
+        $this->commands([ListMetaproperties::class]);
+
         // Register the utility when Statamic boots its utilities
         Utility::extend(function (): void {
             // Describe and render the utility, one call each, since the fluent setters return mixed.
