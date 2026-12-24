@@ -16,7 +16,7 @@
         "@vitejs/plugin-vue": "^6.1.2",
         "@vue/test-utils": "^2.6.0",
         "cspell": "^10.7.0",
-        "jsdom": "^29.1.1",
+        "jsdom": "^31.3.0",
         "laravel-vite-plugin": "^3.2.1",
         "vite": "^8.4.4",
         "vitest": "^5.1.2",
