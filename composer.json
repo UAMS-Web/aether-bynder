@@ -1,6 +1,7 @@
 {
     "name": "uams-web/aether-bynder",
     "description": "Browse a Bynder asset library from the Statamic Control Panel and bring its assets, metadata and credits into Statamic.",
+    "license": "MIT",
     "keywords": [
         "statamic",
         "statamic-addon",

@@ -1,0 +1,420 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\Bynder\Api;
+
+use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
+use InvalidArgumentException;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\AuthenticationFailed;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\RateLimited;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
+use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\MissingConfiguration;
+
+/**
+ * The one way the add-on calls the Bynder REST API.
+ *
+ * It authenticates with the permanent token when one is set, and otherwise
+ * with an OAuth 2.0 client-credentials token, which it caches until shortly
+ * before it expires. A request refused with HTTP 401 gets one fresh token and
+ * one more try. A rate-limit (HTTP 429), a transient server answer (HTTP 500,
+ * 502, 503 or 504) or a failed connection is retried with a doubling wait, or
+ * the wait Bynder names in `Retry-After`, up to the configured number of
+ * retries. A rate-limit or a transient answer from the token endpoint raises
+ * at once, typed the same way. Every other failure raises a `BynderRequestFailed`.
+ *
+ * Nothing it logs or throws carries a header, a token, a secret or a query
+ * string: only the API path, the HTTP status and the retry count.
+ */
+final readonly class Client
+{
+    /**
+     * The HTTP statuses retried as transient.
+     *
+     * @var list<int>
+     */
+    private const array TRANSIENT = [429, 500, 502, 503, 504];
+
+    /**
+     * The OAuth 2.0 token endpoint's path on the portal.
+     */
+    private const string TOKEN_PATH = 'v6/authentication/oauth2/token';
+
+    /**
+     * How many seconds before its expiry a cached token is dropped.
+     */
+    private const int EXPIRY_MARGIN = 60;
+
+    /**
+     * The first page of a search, and the page asked for when none is given.
+     */
+    private const int FIRST_PAGE = 1;
+
+    /**
+     * The page size asked for when none is given.
+     */
+    private const int DEFAULT_LIMIT = 50;
+
+    /**
+     * The largest page size Bynder serves.
+     */
+    private const int MAX_LIMIT = 1000;
+
+    /**
+     * @param  Configuration  $configuration  The portal and credentials.
+     * @param  Http  $http  Laravel's HTTP client factory.
+     * @param  Cache  $cache  The cache store that holds the access token.
+     */
+    public function __construct(
+        private Configuration $configuration,
+        private Http $http,
+        private Cache $cache,
+    ) {}
+
+    /**
+     * Search the asset library, one page at a time.
+     *
+     * @param  string  $keyword  Words to match in names, tags, descriptions and the like; empty for every asset.
+     * @param  list<string>  $tags  Tags every result carries.
+     * @param  list<string>  $types  Asset types to include, such as `image` or `video`; empty for all.
+     * @param  int  $page  The page, from 1.
+     * @param  int  $limit  The page size, from 1 to 1000.
+     * @return MediaPage The page of assets.
+     *
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws BynderRequestFailed When Bynder does not answer with the page.
+     */
+    public function searchMedia(string $keyword = '', array $tags = [], array $types = [], int $page = self::FIRST_PAGE, int $limit = self::DEFAULT_LIMIT): MediaPage
+    {
+        // Ask for the page, with the total count, leaving out empty filters
+        $page = max(self::FIRST_PAGE, $page);
+        $limit = min(self::MAX_LIMIT, max(1, $limit));
+        $query = array_filter([
+            'keyword' => trim($keyword),
+            'tags' => implode(',', $tags),
+            'type' => implode(',', $types),
+        ], static fn (string $value): bool => $value !== '') + ['page' => $page, 'limit' => $limit, 'total' => 1];
+        $path = 'api/v4/media/';
+        $answer = $this->get($path, $query);
+
+        // Read the items from a plain list, or from the `media` key when the total wraps them
+        $items = array_is_list($answer) ? $answer : ($answer['media'] ?? null);
+        if (! is_array($items)) {
+            throw BynderRequestFailed::unreadable($path, 'a list of media');
+        }
+
+        // Normalize every item
+        $media = [];
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                throw BynderRequestFailed::unreadable($path, 'a list of media');
+            }
+
+            $media[] = Media::fromArray($item, $path);
+        }
+
+        return new MediaPage($media, $page, $limit, self::total($answer));
+    }
+
+    /**
+     * Fetch one asset with its metaproperties.
+     *
+     * @param  string  $id  The asset id.
+     * @return Media The asset.
+     *
+     * @throws InvalidArgumentException When the id is empty or only dots.
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws NotFound When Bynder has no asset with that id.
+     * @throws BynderRequestFailed When Bynder does not answer with the asset.
+     */
+    public function media(string $id): Media
+    {
+        // Fetch the asset by its encoded id
+        $path = self::assetPath($id);
+
+        return Media::fromArray($this->get($path), $path);
+    }
+
+    /**
+     * Ask Bynder for a temporary download URL of an asset's original file.
+     *
+     * @param  string  $id  The asset id.
+     * @return string The download URL.
+     *
+     * @throws InvalidArgumentException When the id is empty or only dots.
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws NotFound When Bynder has no asset with that id.
+     * @throws BynderRequestFailed When Bynder does not answer with a URL.
+     */
+    public function downloadUrl(string $id): string
+    {
+        // Ask for the download location of the asset's encoded id
+        $path = self::assetPath($id).'download/';
+        $url = Read::string($this->get($path), 's3_file');
+        if ($url === null) {
+            throw BynderRequestFailed::unreadable($path, 'a download URL');
+        }
+
+        return $url;
+    }
+
+    /**
+     * List the portal's metaproperties and their options.
+     *
+     * @return list<Metaproperty> The metaproperties, in the order Bynder gives them.
+     *
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws BynderRequestFailed When Bynder does not answer with the metaproperties.
+     */
+    public function metaproperties(): array
+    {
+        // Bynder answers with the metaproperties keyed by name
+        $path = 'api/v4/metaproperties/';
+        $metaproperties = [];
+        foreach ($this->get($path, ['options' => 1]) as $name => $data) {
+            if (! is_array($data)) {
+                throw BynderRequestFailed::unreadable($path, 'a list of metaproperties');
+            }
+
+            $metaproperties[] = Metaproperty::fromArray($data, (string) $name, $path);
+        }
+
+        return $metaproperties;
+    }
+
+    /**
+     * Send a GET request and return its decoded answer, retrying as the class describes.
+     *
+     * @param  string  $path  The API path, relative to the portal.
+     * @param  array<string, int|string>  $query  The query string.
+     * @return array<array-key, mixed> The decoded JSON answer.
+     *
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws BynderRequestFailed When the request does not succeed.
+     */
+    private function get(string $path, array $query = []): array
+    {
+        // Fail on missing settings before any request is made
+        $this->configuration->assertConfigured();
+
+        $retries = $this->configuration->retries();
+        $attempt = 0;
+        $refreshed = false;
+        while (true) {
+            // Send the request, treating a failed connection like a transient answer
+            try {
+                $response = $this->http->baseUrl($this->configuration->baseUrl())
+                    ->withToken($this->token())
+                    ->acceptJson()
+                    ->get($path, $query);
+            } catch (ConnectionException) {
+                if ($attempt >= $retries) {
+                    throw ServerUnavailable::afterRetries($path, $attempt, null);
+                }
+
+                $attempt++;
+                $this->pause($path, null, null, $attempt, $retries);
+
+                continue;
+            }
+
+            // Return a successful answer
+            $status = $response->status();
+            if ($response->successful()) {
+                return $this->decode($response, $path);
+            }
+
+            // Refresh an OAuth token once when Bynder refuses it
+            if ($status === 401 && ! $refreshed && ! $this->configuration->usesPermanentToken()) {
+                $this->cache->forget($this->tokenKey());
+                $refreshed = true;
+
+                continue;
+            }
+
+            if ($status === 401 || $status === 403) {
+                throw AuthenticationFailed::refused($path, $status, $this->configuration->usesPermanentToken());
+            }
+
+            if ($status === 404) {
+                throw NotFound::at($path);
+            }
+
+            // Retry a rate-limit or a transient server answer until the retries are spent
+            if (in_array($status, self::TRANSIENT, true)) {
+                if ($attempt >= $retries) {
+                    throw $status === 429 ? RateLimited::afterRetries($path, $attempt) : ServerUnavailable::afterRetries($path, $attempt, $status);
+                }
+
+                $attempt++;
+                $this->pause($path, $status, $response->header('Retry-After'), $attempt, $retries);
+
+                continue;
+            }
+
+            throw BynderRequestFailed::status($path, $status);
+        }
+    }
+
+    /**
+     * Decode a successful answer as a JSON array.
+     *
+     * @param  Response  $response  The answer.
+     * @param  string  $path  The API path, for the error message.
+     * @return array<array-key, mixed> The decoded answer.
+     *
+     * @throws BynderRequestFailed When the body is not a JSON array or object.
+     */
+    private function decode(Response $response, string $path): array
+    {
+        $decoded = $response->json();
+        if (! is_array($decoded)) {
+            throw BynderRequestFailed::unreadable($path, 'JSON');
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * Wait before a retry, and log the retry without any header or query.
+     *
+     * @param  string  $path  The API path.
+     * @param  ?int  $status  The HTTP status that is retried, or null for a failed connection.
+     * @param  ?string  $retryAfter  Bynder's `Retry-After` header, or null after a failed connection.
+     * @param  int  $attempt  The retry about to be made, from 1.
+     * @param  int  $retries  How many retries are allowed.
+     */
+    private function pause(string $path, ?int $status, ?string $retryAfter, int $attempt, int $retries): void
+    {
+        // Wait as many seconds as Bynder asks, else double the configured wait on each retry
+        $seconds = filter_var($retryAfter, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $milliseconds = is_int($seconds)
+            ? $seconds * 1000
+            : $this->configuration->backoffMs() * 2 ** ($attempt - 1);
+
+        // Name the path, the answer and the wait, and nothing that identifies the credentials
+        $answer = $status === null ? 'no connection' : "HTTP {$status}";
+        Log::warning("Bynder answered {$answer} for {$path}; retry {$attempt} of {$retries} in {$milliseconds} ms.");
+
+        Sleep::for($milliseconds)->milliseconds();
+    }
+
+    /**
+     * The bearer token: the permanent token, or a cached OAuth token.
+     *
+     * @return string The token.
+     *
+     * @throws AuthenticationFailed When the token endpoint refuses the client credentials.
+     */
+    private function token(): string
+    {
+        // Use the permanent token when one is set
+        $permanent = $this->configuration->value('permanent_token');
+        if ($permanent !== null) {
+            return $permanent;
+        }
+
+        // Reuse a cached token until shortly before it expires
+        $cached = $this->cache->get($this->tokenKey());
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+
+        return $this->fetchToken();
+    }
+
+    /**
+     * Request a client-credentials token and cache it for its lifetime, less a margin.
+     *
+     * @return string The access token.
+     *
+     * @throws AuthenticationFailed When the token endpoint refuses the credentials or sends no token.
+     */
+    private function fetchToken(): string
+    {
+        // Ask the token endpoint for a client-credentials token
+        $response = $this->http->asForm()->acceptJson()->post($this->configuration->baseUrl().'/'.self::TOKEN_PATH, [
+            'grant_type' => 'client_credentials',
+            'client_id' => $this->configuration->value('client_id'),
+            'client_secret' => $this->configuration->value('client_secret'),
+        ]);
+        // A rate-limit or a transient answer is not a refusal of the credentials
+        $status = $response->status();
+        if ($status === 429) {
+            throw RateLimited::afterRetries(self::TOKEN_PATH, 0);
+        }
+
+        if (in_array($status, self::TRANSIENT, true)) {
+            throw ServerUnavailable::afterRetries(self::TOKEN_PATH, 0, $status);
+        }
+
+        if (! $response->successful()) {
+            throw AuthenticationFailed::tokenRefused($status);
+        }
+
+        // Read the token and its lifetime
+        $token = $response->json('access_token');
+        if (! is_string($token) || $token === '') {
+            throw AuthenticationFailed::tokenRefused(null);
+        }
+
+        // Cache it for its lifetime less the margin; the store keeps nothing for a lifetime of 0 or less
+        $expiresIn = $response->json('expires_in');
+        if (is_int($expiresIn)) {
+            $this->cache->put($this->tokenKey(), $token, $expiresIn - self::EXPIRY_MARGIN);
+        }
+
+        return $token;
+    }
+
+    /**
+     * The cache key of the OAuth token, per portal and client.
+     *
+     * @return string The key.
+     */
+    private function tokenKey(): string
+    {
+        return 'aether-bynder.access-token.'.hash('sha256', $this->configuration->baseUrl()."\n".$this->configuration->value('client_id'));
+    }
+
+    /**
+     * The API path of one asset, with its id encoded as a single path segment.
+     *
+     * @param  string  $id  The asset id.
+     * @return string The path, ending in a slash.
+     *
+     * @throws InvalidArgumentException When the id is empty or only dots, which encoding cannot keep from naming another path.
+     */
+    private static function assetPath(string $id): string
+    {
+        // Refuse an id that would resolve to the media list or above it
+        if (trim($id, '.') === '') {
+            throw new InvalidArgumentException('A Bynder asset id cannot be empty or only dots.');
+        }
+
+        return 'api/v4/media/'.rawurlencode($id).'/';
+    }
+
+    /**
+     * The total count of a search answer, when Bynder wraps the items with one.
+     *
+     * @param  array<array-key, mixed>  $answer  The decoded search answer.
+     * @return ?int The total, or null when the answer carries none.
+     */
+    private static function total(array $answer): ?int
+    {
+        // Bynder reports the total as `total.count` beside the `media` list
+        $total = $answer['total'] ?? null;
+        $count = is_array($total) ? ($total['count'] ?? null) : null;
+
+        return is_int($count) ? $count : null;
+    }
+}

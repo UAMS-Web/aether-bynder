@@ -9,22 +9,43 @@ declare(strict_types=1);
 |
 | Statamic merges this file into the application's config under the add-on's
 | handle (the package name without its vendor: `aether-bynder`), so
-| `config('aether-bynder.some_key')` reads it. The host publishes it
-| to its own `config/` directory with:
+| `config('aether-bynder.domain')` reads it. The host publishes it to its own
+| `config/` directory with:
 |
 |     php artisan vendor:publish --tag=aether-bynder-config
 |
-| Rename this file to `config/<handle>.php` when the package is renamed. Delete
-| it, and the config test in `tests/Integration/ServiceProviderTest.php`, if the
-| add-on has no settings.
-|
-| Give every setting a comment saying what it does and which values it takes,
-| and a default that is safe to leave unset.
+| Every setting is read from an environment variable. The portal address and
+| the credentials default to null, so they never live in a repository; the
+| two retry settings default to numbers.
+| The add-on boots with none of them set; the Bynder utility in the Control
+| Panel then reports the connection as not configured.
 |
 */
 
 return [
 
-    // 'some_key' => 'default',
+    // The Bynder portal's host name, such as `example.bynder.com`.
+    'domain' => env('BYNDER_DOMAIN'),
+
+    // The OAuth 2.0 client id and secret of the portal's app registration.
+    // Both are needed unless a permanent token is set.
+    'client_id' => env('BYNDER_CLIENT_ID'),
+    'client_secret' => env('BYNDER_CLIENT_SECRET'),
+
+    // A permanent token, used in place of the client id and secret. Optional.
+    'permanent_token' => env('BYNDER_PERMANENT_TOKEN'),
+
+    // The handle of the Statamic asset container the add-on uses by default.
+    // Optional: the connection is configured without it.
+    'container' => env('BYNDER_CONTAINER'),
+
+    // How many times a request is retried after a rate-limit (HTTP 429) or a
+    // transient server answer (HTTP 500, 502, 503 or 504, or no connection)
+    // before the client gives up. A whole number, 0 or more.
+    'retries' => env('BYNDER_RETRIES', 3),
+
+    // The first wait before a retry, in milliseconds. It doubles on each
+    // further retry; a `Retry-After` header from Bynder takes its place.
+    'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),
 
 ];

@@ -1,0 +1,26 @@
+{
+    "id": "A1B2C3D4-0000-4000-8000-000000000001",
+    "name": "Campus aerial",
+    "type": "image",
+    "description": "The campus from the north.",
+    "thumbnails": {
+        "mini": "https://portal.example.test/m/1/mini-campus.jpg",
+        "thul": "https://portal.example.test/m/1/thul-campus.jpg",
+        "webimage": "https://portal.example.test/m/1/web-campus.jpg"
+    },
+    "tags": ["campus", "", "   ", "aerial", 3],
+    "property_photographer": ["Jane Example"],
+    "property_department": ["Communications", "Marketing"],
+    "property_limitedrights": "Editorial use only",
+    "property_empty": [],
+    "propertyOptions": ["0F0E0D0C-0000-4000-8000-000000000009"],
+    "copyright": "2026 UAMS",
+    "limited": 1,
+    "limitedDate": "2027-01-31T00:00:00Z",
+    "watermarked": 0,
+    "isPublic": 1,
+    "archive": 0,
+    "dateCreated": "2026-01-02T03:04:05Z",
+    "dateModified": "2026-02-03T04:05:06Z",
+    "extension": ["jpg"]
+}
