@@ -263,6 +263,21 @@ it('reports a refused exchange without the code or a token, in the page or the l
         ->and(app(RefreshTokens::class)->get())->toBeNull();
 });
 
+it('returns to the utility when the exchange cannot connect', function (): void {
+    // Fail the connection to the token endpoint
+    Http::fake(['portal.example.test/v6/authentication/oauth2/token' => Http::failedConnection()]);
+
+    // Return from Bynder with the right state
+    $response = test()->actingAs(bsiUser())
+        ->withSession([SignInController::STATE_KEY => 'state-value'])
+        ->get(bsiUrl('utilities.bynder.callback', ['state' => 'state-value', 'code' => 'code-value']));
+
+    // Expect a return with the message, not an error page, and nothing stored
+    $response->assertRedirect(bsiUrl('utilities.bynder'));
+    expect(bsiResult())->toBe(['succeeded' => false, 'message' => "Bynder did not accept the sign-in. Check the redirect URI registered for the portal's app, then sign in again."])
+        ->and(app(RefreshTokens::class)->get())->toBeNull();
+});
+
 it('serves the sign-in only to users who may open the utility', function (string $route): void {
     // Visit as a user with no permission
     Http::fake();

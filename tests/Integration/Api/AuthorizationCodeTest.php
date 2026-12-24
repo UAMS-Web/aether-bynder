@@ -183,6 +183,41 @@ it('raises a rate-limit or a transient answer to the exchange as such', function
     'unavailable' => [503, ServerUnavailable::class],
 ]);
 
+it('raises a failed connection to the exchange as unavailable, without the code, and stores nothing', function (): void {
+    // Fail the connection to the token endpoint
+    Http::fake([bacTokenUrl() => Http::failedConnection()]);
+
+    // Complete the sign-in
+    $thrown = null;
+    try {
+        app(Client::class)->completeSignIn('code-value', 'https://cms.example.test/cp/utilities/bynder/callback');
+    } catch (Throwable $throwable) {
+        $thrown = $throwable;
+    }
+
+    // Expect the typed error with no code in it, and no sign-in kept
+    expect($thrown instanceof Throwable ? $thrown::class : null)->toBe(ServerUnavailable::class)
+        ->and($thrown?->getMessage())->not->toContain('code-value')
+        ->and($thrown?->getPrevious())->toBeNull()
+        ->and(app(RefreshTokens::class)->get())->toBeNull();
+});
+
+it('retries a failed connection to the refresh, as any request', function (): void {
+    // Store a sign-in, fail the first refresh's connection, then answer
+    config()->set('aether-bynder.retries', 1);
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => Http::sequence()->pushFailedConnection()->push(['access_token' => 'access-1', 'expires_in' => 3600]),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect the search sent with the token the second refresh returned
+    expect(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-1']);
+});
+
 it('says nobody has signed in, and sends nothing, before a sign-in', function (): void {
     // Search with no stored sign-in
     Http::fake();
@@ -276,6 +311,28 @@ it('keeps a newer sign-in another request stored while this refresh was refused,
     expect($refreshes)->toHaveCount(2)
         ->and($refreshes[1]->data()['refresh_token'] ?? null)->toBe('refresh-2')
         ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-2'])
+        ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
+});
+
+it('uses the access token a concurrent refresh cached rather than refreshing again', function (): void {
+    // Store a sign-in, and have the refresh refused after another request stored a newer one and cached its access token
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => function () {
+            app(RefreshTokens::class)->put('refresh-2');
+            Cache::put('aether-bynder.access-token.'.hash('sha256', "https://portal.example.test\nclient-id-value").'.authorization-code', 'access-other', 600);
+
+            return Http::response(['error' => 'invalid_grant'], 400);
+        },
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect one refresh, the other request's access token used, and the newer sign-in kept
+    expect(bacRequests('/oauth2/token'))->toHaveCount(1)
+        ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-other'])
         ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
 });
 

@@ -132,21 +132,26 @@ final readonly class Client
      * @param  string  $redirectUri  The redirect URI the sign-in was started with.
      *
      * @throws MissingConfiguration When the connection is not configured.
-     * @throws BynderRequestFailed When the token endpoint does not answer with both tokens.
+     * @throws BynderRequestFailed When the token endpoint cannot be reached or does not answer with both tokens.
      */
     public function completeSignIn(string $code, string $redirectUri): void
     {
         // Fail on missing settings before any request is made
         $this->configuration->assertConfigured();
 
-        // Exchange the code, with the client's credentials
-        $response = $this->tokenRequest([
-            'grant_type' => 'authorization_code',
-            'code' => $code,
-            'redirect_uri' => $redirectUri,
-            'client_id' => $this->configuration->value('client_id'),
-            'client_secret' => $this->configuration->value('client_secret'),
-        ]);
+        // Exchange the code, with the client's credentials; a failed connection is raised without the code
+        try {
+            $response = $this->tokenRequest([
+                'grant_type' => 'authorization_code',
+                'code' => $code,
+                'redirect_uri' => $redirectUri,
+                'client_id' => $this->configuration->value('client_id'),
+                'client_secret' => $this->configuration->value('client_secret'),
+            ]);
+        } catch (ConnectionException) {
+            throw ServerUnavailable::afterRetries(self::TOKEN_PATH, 0, null);
+        }
+
         if (! $response->successful()) {
             throw AuthenticationFailed::signInRefused($response->status());
         }
@@ -459,8 +464,9 @@ final readonly class Client
      *
      * A refused refresh token is dropped only while it is still the stored
      * one: when another request has meanwhile stored a newer one, as a
-     * concurrent refresh that Bynder rotated does, the refresh is tried once
-     * more with that one rather than dropping it.
+     * concurrent refresh that Bynder rotated does, the access token that
+     * request cached is used, or the refresh is tried once more with the newer
+     * one, rather than dropping it.
      *
      * @param  bool  $retried  Whether this is the one further try.
      * @return string The access token.
@@ -490,7 +496,10 @@ final readonly class Client
         if ($status === 400 || $status === 401) {
             $current = $this->refreshTokens->get();
             if (! $retried && $current !== null && $current !== $stored) {
-                return $this->refreshToken(true);
+                // Use the access token that request cached, if it has, before refreshing again
+                $cached = $this->cache->get($this->tokenKey());
+
+                return is_string($cached) && $cached !== '' ? $cached : $this->refreshToken(true);
             }
 
             if ($current === $stored) {

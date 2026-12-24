@@ -35,7 +35,6 @@ return [
     // A permanent token, used in place of the client id and secret. Optional.
     'permanent_token' => env('BYNDER_PERMANENT_TOKEN'),
 
-
     // The handle of the Statamic asset container the add-on uses by default.
     // Optional: the connection is configured without it.
     'container' => env('BYNDER_CONTAINER'),
