@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\PendingCommand;
 
@@ -66,11 +67,11 @@ it('says so when the portal has no metaproperties', function (): void {
         'portal.example.test/api/v4/metaproperties/*' => Http::response([]),
     ]);
 
-    // Expect the message
-    bmlCommand()
-        ->expectsOutputToContain('The portal has no metaproperties.')
-        ->doesntExpectOutputToContain('Source')
-        ->assertSuccessful();
+    // Expect the message, and no table after it
+    $status = Artisan::call('aether-bynder:metaproperties');
+    expect($status)->toBe(0)
+        ->and(Artisan::output())->toContain('The portal has no metaproperties.')
+        ->not->toContain('Source');
 });
 
 it("fails with Bynder's reason when Bynder refuses", function (): void {

@@ -281,8 +281,13 @@ it('keeps a field an editor cleared after it was written', function (mixed $empt
     'an empty list' => [[]],
 ]);
 
-it('goes on to the next field after one it skips', function (array $metadata, array $mapping): void {
+it('goes on to the next field after one it skips', function (string $skipped): void {
     // Map a field that is skipped, then one that is written
+    [$metadata, $mapping] = match ($skipped) {
+        'missing' => [[], ['creator' => 'name']],
+        'filled' => [['description' => ['New']], ['caption' => 'description']],
+        default => [['property:department' => ['Finance']], ['department' => 'property:department']],
+    };
     $asset = mapAsset(['caption' => 'Typed by an editor']);
     $written = new MetadataMapper()->apply($asset, [...$metadata, 'name' => ['Campus aerial']], [...$mapping, 'title' => 'name']);
 
@@ -290,9 +295,9 @@ it('goes on to the next field after one it skips', function (array $metadata, ar
     expect($written)->toBe(['title'])
         ->and($asset->get('title'))->toBe('Campus aerial');
 })->with([
-    'a field the blueprint lacks' => [[], ['creator' => 'name']],
-    'a field an editor filled' => [['description' => ['New']], ['caption' => 'description']],
-    'an option field with no match' => [['property:department' => ['Finance']], ['department' => 'property:department']],
+    'a field the blueprint lacks' => 'missing',
+    'a field an editor filled' => 'filled',
+    'an option field with no match' => 'unmatched',
 ]);
 
 it('treats a field its record names as written, whatever the record holds', function (): void {
