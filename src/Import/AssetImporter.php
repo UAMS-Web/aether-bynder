@@ -309,7 +309,7 @@ final readonly class AssetImporter
 
         // Try the name, then numbered names, until one is free
         $disk = self::disk($container);
-        for ($number = 1; $number <= self::MAX_NAMES; $number++) {
+        foreach (range(1, self::MAX_NAMES) as $number) {
             $path = $prefix.$name.($number === 1 ? '' : '-'.$number).'.'.$source->extension;
             if (! $disk->exists($path)) {
                 return $path;

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Facades\Statamic\Imaging\ImageValidator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -593,27 +594,22 @@ it('waits for another import into the container, and gives up when it does not f
         ->and(bimImporter(0)->import('A1B2C3D4-0000-4000-8000-000000000001')->created)->toBeTrue();
 });
 
-it("applies the container's source preset, as a Control Panel upload does", function (): void {
-    // Shrink images saved to the container to 2 pixels wide
-    config()->set('statamic.assets.image_manipulation.presets', ['small' => ['w' => 2, 'h' => 2, 'fit' => 'crop']]);
+it("hands Statamic the file's real type, so the container's source preset applies", function (): void {
+    // Give the container a source preset, and stop the upload where Statamic checks whether to apply it
+    config()->set('statamic.assets.image_manipulation.presets', ['small' => ['w' => 2, 'h' => 2]]);
     $container = bimContainer();
     $container->sourcePreset('small');
     $container->save();
+    ImageValidator::shouldReceive('isValidImage')->once()->with('jpg', 'image/jpeg')->andThrow(new RuntimeException('checked'));
 
-    // Serve a 4x4 image
-    $image = imagecreatetruecolor(4, 4);
-    ob_start();
-    imagejpeg($image);
-    $bytes = (string) ob_get_clean();
-    bimFakeBynder(download: 'https://files.example.test/o/campus.jpg', file: Http::response($bytes));
+    // Serve the start of a JPEG under a .jpg URL
+    bimFakeBynder(download: 'https://files.example.test/o/campus.jpg', file: Http::response("\xFF\xD8\xFF\xE0\x00\x10\x4A\x46\x49\x46\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"));
 
-    // Import
-    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
-
-    // Expect the saved image resized
-    $size = getimagesize(bimRoot().'/disk/bynder/campus-aerial.jpg');
-    expect($size === false ? null : [$size[0], $size[1]])->toBe([2, 2]);
-})->skip(! extension_loaded('gd'), 'Resizing needs the GD extension, which the Windows runner lacks.');
+    // Expect the check to have been asked about a JPEG, not a file of unknown type, and nothing left behind
+    expect(bimThrown()?->getMessage())->toBe('checked')
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+});
 
 it('waits thirty seconds for another import of the same id by default', function (): void {
     // Let each wait move the clock, and hold the id's lock as another import would

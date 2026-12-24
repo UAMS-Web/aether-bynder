@@ -2,15 +2,19 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -18,6 +22,10 @@ use Statamic\Assets\AssetContainer;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Facades\Stache;
+use Statamic\Listeners\ClearAssetGlideCache;
+use Statamic\Listeners\GeneratePresetImageManipulations;
+use Statamic\Listeners\UpdateAssetReferences;
+use Statamic\Search\UpdateItemIndexes;
 use Statamic\Stache\Stores\Store;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
 use UAMSWeb\Aether\Bynder\Import\ImportAsset;
@@ -395,4 +403,46 @@ it('keeps a status under its own key, and reads none from a value that is not on
     // Expect the first under its key, and no status for the second
     expect(Cache::get('aether-bynder.import-status.import-1'))->toBe(['state' => 'queued', 'bynderId' => 'A1'])
         ->and(app(ImportStatuses::class)->get('import-2'))->toBeNull();
+});
+
+it('imports through a database queue and a worker, as a site runs it', function (): void {
+    // Queue on the database, in a jobs table of its own
+    config()->set('queue.default', 'database');
+    config()->set('queue.connections.database', ['driver' => 'database', 'table' => 'jobs', 'queue' => 'default', 'retry_after' => 600]);
+    Schema::create('jobs', function (Blueprint $table): void {
+        $table->id();
+        $table->string('queue')->index();
+        $table->longText('payload');
+        $table->unsignedTinyInteger('attempts');
+        $table->unsignedInteger('reserved_at')->nullable();
+        $table->unsignedInteger('available_at');
+        $table->unsignedInteger('created_at');
+    });
+
+    // Start an import, and read what was queued
+    bijFakeBynder();
+    $start = bijStart(['id' => 'A1B2C3D4-0000-4000-8000-000000000001']);
+    $id = $start->json('id');
+    $queued = DB::table('jobs')->value('payload');
+    $payload = json_decode(is_string($queued) ? $queued : '', true);
+
+    // Run one job as a worker does
+    Artisan::call('queue:work', ['connection' => 'database', '--once' => true, '--stop-when-empty' => true]);
+
+    // Read what is left: the listeners Statamic queues on its asset events
+    $left = DB::table('jobs')->pluck('payload')->map(static function (mixed $queued): mixed {
+        $decoded = json_decode(is_string($queued) ? $queued : '', true);
+
+        return is_array($decoded) ? $decoded['displayName'] ?? null : null;
+    })->all();
+
+    // Expect the job queued with its limits, run, Statamic's upload listeners queued, and the asset imported
+    expect(is_array($payload) ? [$payload['maxTries'] ?? null, $payload['timeout'] ?? null] : null)->toBe([1, 540])
+        ->and($left)->toEqualCanonicalizing([
+            ClearAssetGlideCache::class,
+            UpdateAssetReferences::class,
+            UpdateItemIndexes::class,
+            GeneratePresetImageManipulations::class,
+        ])
+        ->and(app(ImportStatuses::class)->get(is_string($id) ? $id : ''))->toMatchArray(['state' => 'imported', 'path' => 'campus-aerial.pdf', 'created' => true]);
 });
