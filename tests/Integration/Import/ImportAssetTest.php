@@ -42,9 +42,9 @@ use UAMSWeb\Aether\Bynder\Import\SourceFile;
  * @command  vendor/bin/pest tests/Integration/Import/ImportAssetTest.php
  */
 beforeEach(function (): void {
-    // Refuse any request a test does not fake, record waits, and hold the Stache, locks and statuses in a fresh array cache
+    // Refuse any request a test does not fake, record waits and let them move the clock, so a lock wait always ends, and hold the Stache, locks and statuses in a fresh array cache
     Http::preventStrayRequests();
-    Sleep::fake();
+    Sleep::fake(syncWithCarbon: true);
     config()->set('cache.default', 'array');
     Cache::flush();
 

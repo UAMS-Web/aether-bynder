@@ -18,6 +18,7 @@ use Statamic\Events\AssetSaving;
 use Statamic\Events\AssetUploaded;
 use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Facades\Stache;
+use Statamic\Imaging\ImageValidator as StatamicImageValidator;
 use Statamic\Stache\Stores\Store;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
@@ -35,9 +36,9 @@ use UAMSWeb\Aether\Bynder\Import\SourceFile;
  * @command  vendor/bin/pest tests/Integration/Import/AssetImporterTest.php
  */
 beforeEach(function (): void {
-    // Refuse any request a test does not fake, record waits, and hold the Stache and locks in a fresh array cache
+    // Refuse any request a test does not fake, record waits and let them move the clock, so a lock wait always ends, and hold the Stache and locks in a fresh array cache
     Http::preventStrayRequests();
-    Sleep::fake();
+    Sleep::fake(syncWithCarbon: true);
     config()->set('cache.default', 'array');
     Cache::flush();
 
@@ -600,7 +601,10 @@ it("hands Statamic the file's real type, so the container's source preset applie
     $container = bimContainer();
     $container->sourcePreset('small');
     $container->save();
-    ImageValidator::shouldReceive('isValidImage')->once()->with('jpg', 'image/jpeg')->andThrow(new RuntimeException('checked'));
+    // Swap in a mock without resolving the real validator, which builds an image driver the Windows runner lacks
+    $validator = Mockery::mock(StatamicImageValidator::class);
+    $validator->shouldReceive('isValidImage')->once()->with('jpg', 'image/jpeg')->andThrow(new RuntimeException('checked'));
+    ImageValidator::swap($validator);
 
     // Serve the start of a JPEG under a .jpg URL
     bimFakeBynder(download: 'https://files.example.test/o/campus.jpg', file: Http::response("\xFF\xD8\xFF\xE0\x00\x10\x4A\x46\x49\x46\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"));
@@ -612,9 +616,8 @@ it("hands Statamic the file's real type, so the container's source preset applie
 });
 
 it('waits thirty seconds for another import of the same id by default', function (): void {
-    // Let each wait move the clock, and hold the id's lock as another import would
+    // Hold the id's lock as another import would
     test()->freezeTime();
-    Sleep::fake(syncWithCarbon: true);
     bimFakeBynder();
     Cache::lock('aether-bynder.import.'.hash('sha256', "bynder\nA1B2C3D4-0000-4000-8000-000000000001"), 600)->get();
 
