@@ -37,6 +37,8 @@ Every setting is read from an environment variable. The portal address and the c
 
 The connection is configured once `BYNDER_DOMAIN` is set together with either `BYNDER_PERMANENT_TOKEN` or both `BYNDER_CLIENT_ID` and `BYNDER_CLIENT_SECRET`. The **Bynder** utility in the Control Panel (Utilities, then Bynder) reports whether it is, and lists each variable as set or not set without showing any value. Statamic grants the utility through the `access bynder utility` permission.
 
+The utility links to the asset browser's test page (Utilities, then Bynder, then **Open the Bynder asset browser**), where the browser can be tried before a fieldtype embeds it: it searches Bynder by keyword, tag and type, pages through the results, and lists the Bynder ids of the assets chosen. It imports nothing. The page and the search it calls are routes of the utility, so the same permission covers them.
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE).

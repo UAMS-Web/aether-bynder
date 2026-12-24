@@ -159,6 +159,8 @@ function bynderFixtureMedia(): Media
         archived: false,
         dateCreated: '2026-01-02T03:04:05Z',
         dateModified: '2026-02-03T04:05:06Z',
+        width: 4000,
+        height: 3000,
     );
 }
 
@@ -312,6 +314,8 @@ it('names an asset by its id when Bynder sends no name, and reads flags and numb
             'thumbnails' => ['mini' => '', 'thul' => 5, 0 => 'https://portal.example.test/indexed.jpg'],
             'tags' => 'solo',
             'description' => '   ',
+            'width' => 0,
+            'height' => '12px',
         ]),
     ]);
 
@@ -335,6 +339,8 @@ it('names an asset by its id when Bynder sends no name, and reads flags and numb
         archived: false,
         dateCreated: null,
         dateModified: null,
+        width: null,
+        height: null,
     ));
 });
 

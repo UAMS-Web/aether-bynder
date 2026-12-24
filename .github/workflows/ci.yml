@@ -127,7 +127,7 @@ jobs:
       - run: composer audit --locked --abandoned=ignore
 
   scripts:
-    name: Guard-script tests (vitest)
+    name: Vitest (guard scripts and Control Panel components)
     runs-on: ubuntu-latest
     # Budget kill-switch: see the RUN_REMOTE_CI note in the header.
     if: vars.RUN_REMOTE_CI != 'false'

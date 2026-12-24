@@ -34,6 +34,9 @@
         "public/vendor/**",
         "build/**",
         "dist/**",
+        // The committed Control Panel build: generated code, which carries every export name of
+        // Statamic's UI package (such as LivePreviewPopout), not prose (UAMS-Web/aether-bynder#6).
+        "resources/dist/**",
         "storage/**",
         "bootstrap/cache/**",
         "**/*.lock",
