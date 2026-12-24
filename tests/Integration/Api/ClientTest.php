@@ -731,7 +731,7 @@ it('gives up at once in a web request when Bynder asks for a longer wait', funct
     'a transient answer' => [503, ServerUnavailable::class, 'Bynder was unavailable for api/v4/media/A1B2/ (HTTP 503) and asked for a wait of 31 seconds, longer than the 30 seconds a web request waits.'],
 ]);
 
-it('gives up at once on a Retry-After too large to count in milliseconds', function (): void {
+it('gives up at once on a Retry-After too large to count in microseconds', function (): void {
     // Limit the waits as a web request does, and ask for more seconds than fit in milliseconds
     app()->instance(WaitLimit::class, WaitLimit::webRequest());
     Http::fake([
@@ -744,7 +744,7 @@ it('gives up at once on a Retry-After too large to count in milliseconds', funct
     Sleep::assertNeverSlept();
 });
 
-it('waits the longest countable wait in a console run when Bynder asks for more', function (): void {
+it('waits the longest wait Sleep can count in a console run when Bynder asks for more', function (): void {
     // Ask for more seconds than fit in milliseconds, with the binding a console run gets
     Http::fake([
         bynderTokenUrl() => Http::response(bynderToken()),
@@ -754,8 +754,8 @@ it('waits the longest countable wait in a console run when Bynder asks for more'
     // Fetch
     app(Client::class)->media('A1B2');
 
-    // Expect one wait of the most whole seconds that still count in milliseconds
-    Sleep::assertSequence([Sleep::for(intdiv(PHP_INT_MAX, 1000) * 1000)->milliseconds()]);
+    // Expect one wait of the most whole seconds that still count in microseconds, which PHP 8.5 requires of Sleep
+    Sleep::assertSequence([Sleep::for(intdiv(PHP_INT_MAX, 1_000_000) * 1000)->milliseconds()]);
 });
 
 it('waits as long as Bynder asks in a console or queued run', function (): void {

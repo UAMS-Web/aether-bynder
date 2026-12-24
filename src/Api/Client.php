@@ -301,13 +301,13 @@ final readonly class Client
      */
     private function askedWait(string $path, int $status, ?string $retryAfter): ?int
     {
-        // Read whole seconds, kept small enough to count in milliseconds however long Bynder asks
+        // Read whole seconds, kept small enough for `Sleep` to count in microseconds however long Bynder asks
         $seconds = filter_var($retryAfter, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
         if (! is_int($seconds)) {
             return null;
         }
 
-        $seconds = min($seconds, intdiv(PHP_INT_MAX, 1000));
+        $seconds = min($seconds, intdiv(PHP_INT_MAX, 1_000_000));
 
         // Give up at once rather than retry sooner than Bynder asked
         $limit = $this->waitLimit->seconds;
