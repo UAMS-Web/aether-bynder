@@ -20,7 +20,7 @@ it('names the variables the connection still needs', function (array $settings, 
         ->and($configuration->isConfigured())->toBe($missing === []);
 })->with([
     'nothing set' => [[], ['BYNDER_DOMAIN', 'BYNDER_CLIENT_ID', 'BYNDER_CLIENT_SECRET']],
-    'every value null' => [array_fill_keys(array_keys(Configuration::VARIABLES), null), ['BYNDER_DOMAIN', 'BYNDER_CLIENT_ID', 'BYNDER_CLIENT_SECRET']],
+    'every value null' => [['domain' => null, 'client_id' => null, 'client_secret' => null, 'permanent_token' => null, 'container' => null], ['BYNDER_DOMAIN', 'BYNDER_CLIENT_ID', 'BYNDER_CLIENT_SECRET']],
     'domain only' => [['domain' => 'portal.test'], ['BYNDER_CLIENT_ID', 'BYNDER_CLIENT_SECRET']],
     'OAuth client without the secret' => [['domain' => 'portal.test', 'client_id' => 'id'], ['BYNDER_CLIENT_SECRET']],
     'OAuth client without the id' => [['domain' => 'portal.test', 'client_secret' => 'secret'], ['BYNDER_CLIENT_ID']],
