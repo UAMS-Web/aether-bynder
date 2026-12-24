@@ -23,8 +23,10 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * The one way the add-on calls the Bynder REST API.
  *
  * It authenticates with the permanent token when one is set, and otherwise
- * with an OAuth 2.0 client-credentials token, which it caches until shortly
- * before it expires. A request refused with HTTP 401 gets one fresh token and
+ * with an OAuth 2.0 access token, which it caches until shortly before it
+ * expires: a client-credentials token, or, when `grant` is
+ * `authorization_code`, one refreshed from the stored sign-in
+ * (UAMS-Web/aether-bynder#23). A request refused with HTTP 401 gets one fresh token and
  * one more try. A rate-limit (HTTP 429), a transient server answer (HTTP 500,
  * 502, 503 or 504) or a failed connection is retried with a doubling wait, or
  * the wait Bynder names in `Retry-After`, up to the configured number of
@@ -52,6 +54,19 @@ final readonly class Client
     private const string TOKEN_PATH = 'v6/authentication/oauth2/token';
 
     /**
+     * The OAuth 2.0 authorization endpoint's path on the portal, where a person signs in.
+     */
+    private const string AUTHORIZE_PATH = 'v6/authentication/oauth2/auth';
+
+    /**
+     * The scopes an authorization-code sign-in asks for: a refresh token, and
+     * reading assets and metaproperties.
+     *
+     * @var list<string>
+     */
+    public const array SIGN_IN_SCOPES = ['offline', 'asset:read', 'meta.assetbank:read'];
+
+    /**
      * How many seconds before its expiry a cached token is dropped.
      */
     private const int EXPIRY_MARGIN = 60;
@@ -76,13 +91,86 @@ final readonly class Client
      * @param  Http  $http  Laravel's HTTP client factory.
      * @param  Cache  $cache  The cache store that holds the access token.
      * @param  WaitLimit  $waitLimit  The longest single wait before a retry.
+     * @param  RefreshTokens  $refreshTokens  The stored authorization-code sign-in.
      */
     public function __construct(
         private Configuration $configuration,
         private Http $http,
         private Cache $cache,
         private WaitLimit $waitLimit,
+        private RefreshTokens $refreshTokens,
     ) {}
+
+    /**
+     * The portal's sign-in page for an authorization-code sign-in.
+     *
+     * @param  string  $redirectUri  Where Bynder sends the person back, registered for the portal's app.
+     * @param  string  $state  The value the callback must carry back.
+     * @return string The URL to send the person to.
+     *
+     * @throws MissingConfiguration When the connection is not configured.
+     */
+    public function authorizationUrl(string $redirectUri, string $state): string
+    {
+        // Fail on missing settings before sending anyone to the portal
+        $this->configuration->assertConfigured();
+
+        return $this->configuration->baseUrl().'/'.self::AUTHORIZE_PATH.'?'.http_build_query([
+            'client_id' => $this->configuration->value('client_id'),
+            'redirect_uri' => $redirectUri,
+            'response_type' => 'code',
+            'scope' => implode(' ', self::SIGN_IN_SCOPES),
+            'state' => $state,
+        ], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /**
+     * Exchange the code Bynder sent back for tokens, store the refresh token
+     * and cache the access token.
+     *
+     * @param  string  $code  The authorization code from the callback.
+     * @param  string  $redirectUri  The redirect URI the sign-in was started with.
+     *
+     * @throws MissingConfiguration When the connection is not configured.
+     * @throws BynderRequestFailed When the token endpoint does not answer with both tokens.
+     */
+    public function completeSignIn(string $code, string $redirectUri): void
+    {
+        // Fail on missing settings before any request is made
+        $this->configuration->assertConfigured();
+
+        // Exchange the code, with the client's credentials
+        $response = $this->tokenRequest([
+            'grant_type' => 'authorization_code',
+            'code' => $code,
+            'redirect_uri' => $redirectUri,
+            'client_id' => $this->configuration->value('client_id'),
+            'client_secret' => $this->configuration->value('client_secret'),
+        ]);
+        if (! $response->successful()) {
+            throw AuthenticationFailed::signInRefused($response->status());
+        }
+
+        // Keep the sign-in only when both tokens came back
+        $access = $response->json('access_token');
+        $refresh = $response->json('refresh_token');
+        if (! is_string($access) || $access === '' || ! is_string($refresh) || $refresh === '') {
+            throw AuthenticationFailed::signInRefused(null);
+        }
+
+        $this->refreshTokens->put($refresh);
+        $this->cacheToken($access, $response->json('expires_in'));
+    }
+
+    /**
+     * Whether an authorization-code sign-in is stored for this portal and client.
+     *
+     * @return bool True when a refresh token is stored.
+     */
+    public function signedIn(): bool
+    {
+        return $this->refreshTokens->has();
+    }
 
     /**
      * Search the asset library, one page at a time.
@@ -246,7 +334,7 @@ final readonly class Client
             }
 
             if ($status === 401 || $status === 403) {
-                throw AuthenticationFailed::refused($path, $status, $this->configuration->usesPermanentToken());
+                throw AuthenticationFailed::refused($path, $status, $this->credential());
             }
 
             if ($status === 404) {
@@ -362,7 +450,130 @@ final readonly class Client
             return $cached;
         }
 
-        return $this->fetchToken();
+        return $this->configuration->usesAuthorizationCode() ? $this->refreshToken() : $this->fetchToken();
+    }
+
+    /**
+     * Refresh an access token from the stored sign-in and cache it, keeping
+     * any new refresh token Bynder sends in place of the old one.
+     *
+     * A refused refresh token is dropped only while it is still the stored
+     * one: when another request has meanwhile stored a newer one, as a
+     * concurrent refresh that Bynder rotated does, the refresh is tried once
+     * more with that one rather than dropping it.
+     *
+     * @param  bool  $retried  Whether this is the one further try.
+     * @return string The access token.
+     *
+     * @throws AuthenticationFailed When nobody has signed in, or the stored sign-in is refused.
+     * @throws RateLimited When the token endpoint is rate-limited.
+     * @throws ServerUnavailable When the token endpoint answers with a transient error.
+     */
+    private function refreshToken(bool $retried = false): string
+    {
+        // Nothing to refresh until a person has signed in
+        $stored = $this->refreshTokens->get();
+        if ($stored === null) {
+            throw AuthenticationFailed::notSignedIn();
+        }
+
+        // Ask for an access token with the refresh token and the client's credentials
+        $response = $this->tokenRequest([
+            'grant_type' => 'refresh_token',
+            'refresh_token' => $stored,
+            'client_id' => $this->configuration->value('client_id'),
+            'client_secret' => $this->configuration->value('client_secret'),
+        ]);
+
+        // A refused sign-in cannot be used again: try once more when another request stored a newer one, else drop it
+        $status = $response->status();
+        if ($status === 400 || $status === 401) {
+            $current = $this->refreshTokens->get();
+            if (! $retried && $current !== null && $current !== $stored) {
+                return $this->refreshToken(true);
+            }
+
+            if ($current === $stored) {
+                $this->refreshTokens->forget();
+            }
+
+            throw AuthenticationFailed::signInExpired($status);
+        }
+
+        if (! $response->successful()) {
+            throw AuthenticationFailed::tokenRefused($status);
+        }
+
+        // Read the access token, and keep a new refresh token when Bynder sends one
+        $token = $response->json('access_token');
+        if (! is_string($token) || $token === '') {
+            throw AuthenticationFailed::tokenRefused(null);
+        }
+
+        $refresh = $response->json('refresh_token');
+        if (is_string($refresh) && $refresh !== '') {
+            $this->refreshTokens->put($refresh);
+        }
+
+        $this->cacheToken($token, $response->json('expires_in'));
+
+        return $token;
+    }
+
+    /**
+     * Post to the token endpoint, raising a rate-limit or a transient answer
+     * at once and returning every other answer.
+     *
+     * @param  array<string, ?string>  $form  The form fields.
+     * @return Response The answer.
+     *
+     * @throws RateLimited When the token endpoint is rate-limited.
+     * @throws ServerUnavailable When the token endpoint answers with a transient error.
+     */
+    private function tokenRequest(array $form): Response
+    {
+        // Post the form; a rate-limit or a transient answer is not a refusal of the credentials
+        $response = $this->http->asForm()->acceptJson()->post($this->configuration->baseUrl().'/'.self::TOKEN_PATH, $form);
+        $status = $response->status();
+        if ($status === 429) {
+            throw RateLimited::afterRetries(self::TOKEN_PATH, 0);
+        }
+
+        if (in_array($status, self::TRANSIENT, true)) {
+            throw ServerUnavailable::afterRetries(self::TOKEN_PATH, 0, $status);
+        }
+
+        return $response;
+    }
+
+    /**
+     * Cache an access token for its lifetime less the margin; the store keeps
+     * nothing for a lifetime of 0 or less, or one that is not a number.
+     *
+     * @param  string  $token  The access token.
+     * @param  mixed  $expiresIn  The `expires_in` of the token answer.
+     */
+    private function cacheToken(string $token, mixed $expiresIn): void
+    {
+        if (is_int($expiresIn)) {
+            $this->cache->put($this->tokenKey(), $token, $expiresIn - self::EXPIRY_MARGIN);
+        }
+    }
+
+    /**
+     * What to check when Bynder refuses a request.
+     *
+     * @return string The credential, named for the person reading the error.
+     */
+    private function credential(): string
+    {
+        if ($this->configuration->usesPermanentToken()) {
+            return 'BYNDER_PERMANENT_TOKEN';
+        }
+
+        return $this->configuration->usesAuthorizationCode()
+            ? 'the Bynder sign-in in the Bynder utility'
+            : 'BYNDER_CLIENT_ID and BYNDER_CLIENT_SECRET';
     }
 
     /**
@@ -410,13 +621,16 @@ final readonly class Client
     }
 
     /**
-     * The cache key of the OAuth token, per portal and client.
+     * The cache key of the OAuth token, per portal and client, and per grant
+     * for an authorization-code sign-in.
      *
      * @return string The key.
      */
     private function tokenKey(): string
     {
-        return 'aether-bynder.access-token.'.hash('sha256', $this->configuration->baseUrl()."\n".$this->configuration->value('client_id'));
+        $key = 'aether-bynder.access-token.'.hash('sha256', $this->configuration->baseUrl()."\n".$this->configuration->value('client_id'));
+
+        return $this->configuration->usesAuthorizationCode() ? $key.'.authorization-code' : $key;
     }
 
     /**

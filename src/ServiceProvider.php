@@ -7,8 +7,10 @@ namespace UAMSWeb\Aether\Bynder;
 use Illuminate\Routing\Router;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
+use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
 
 /**
  * Service provider for the add-on.
@@ -59,8 +61,9 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Boot the add-on once Statamic has booted: register the Bynder utility,
-     * which reports whether the connection is configured, with the asset
-     * browser's test page and search as its routes.
+     * which reports whether the connection is configured and, for an
+     * authorization-code portal, whether someone has signed in, with the asset
+     * browser's test page and search and the sign-in as its routes.
      */
     public function bootAddon(): void
     {
@@ -75,17 +78,28 @@ class ServiceProvider extends AddonServiceProvider
                 // Pass names and set flags only, never a value
                 $configuration = $this->app->make(Configuration::class);
 
+                // For an authorization-code portal, whether someone has signed in, and where Bynder returns
+                $signIn = $configuration->usesAuthorizationCode() ? [
+                    'signedIn' => $this->app->make(Client::class)->signedIn(),
+                    'url' => cp_route('utilities.bynder.sign-in'),
+                    'redirectUri' => SignInController::redirectUri(),
+                ] : null;
+
                 return [
                     'configured' => $configuration->isConfigured(),
                     'settings' => $configuration->statuses(),
                     'browseUrl' => cp_route('utilities.bynder.browse'),
+                    'signIn' => $signIn,
+                    'signInResult' => session(SignInController::RESULT_KEY),
                 ];
             });
 
-            // Serve the asset browser's test page and search under the utility, behind its permission
+            // Serve the asset browser's test page and search, and the sign-in, under the utility, behind its permission
             $utility->routes(function (Router $router): void {
                 $router->get('browse', [BrowserController::class, 'show'])->name('browse');
                 $router->get('media', [BrowserController::class, 'media'])->name('media');
+                $router->get('sign-in', [SignInController::class, 'start'])->name('sign-in');
+                $router->get('callback', [SignInController::class, 'callback'])->name('callback');
             });
         });
     }
