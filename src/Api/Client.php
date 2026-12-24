@@ -220,7 +220,8 @@ final readonly class Client
                     throw ServerUnavailable::afterRetries($path, $attempt, null);
                 }
 
-                $this->pause($path, null, null, ++$attempt, $retries);
+                $attempt++;
+                $this->pause($path, null, null, $attempt, $retries);
 
                 continue;
             }
@@ -253,7 +254,8 @@ final readonly class Client
                     throw $status === 429 ? RateLimited::afterRetries($path, $attempt) : ServerUnavailable::afterRetries($path, $attempt, $status);
                 }
 
-                $this->pause($path, $status, $response->header('Retry-After'), ++$attempt, $retries);
+                $attempt++;
+                $this->pause($path, $status, $response->header('Retry-After'), $attempt, $retries);
 
                 continue;
             }
