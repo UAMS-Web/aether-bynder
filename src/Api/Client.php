@@ -465,17 +465,16 @@ final readonly class Client
      * A refused refresh token is dropped only while it is still the stored
      * one: when another request has meanwhile stored a newer one, as a
      * concurrent refresh that Bynder rotated does, the access token that
-     * request cached is used, or the refresh is tried once more with the newer
-     * one, rather than dropping it.
+     * request cached is used, or the refresh is sent once more with the newer
+     * one, rather than dropping it. There is no third try.
      *
-     * @param  bool  $retried  Whether this is the one further try.
      * @return string The access token.
      *
      * @throws AuthenticationFailed When nobody has signed in, or the stored sign-in is refused.
      * @throws RateLimited When the token endpoint is rate-limited.
      * @throws ServerUnavailable When the token endpoint answers with a transient error.
      */
-    private function refreshToken(bool $retried = false): string
+    private function refreshToken(): string
     {
         // Nothing to refresh until a person has signed in
         $stored = $this->refreshTokens->get();
@@ -483,34 +482,31 @@ final readonly class Client
             throw AuthenticationFailed::notSignedIn();
         }
 
-        // Ask for an access token with the refresh token and the client's credentials
-        $response = $this->tokenRequest([
-            'grant_type' => 'refresh_token',
-            'refresh_token' => $stored,
-            'client_id' => $this->configuration->value('client_id'),
-            'client_secret' => $this->configuration->value('client_secret'),
-        ]);
-
-        // A refused sign-in cannot be used again: try once more when another request stored a newer one, else drop it
-        $status = $response->status();
-        if ($status === 400 || $status === 401) {
+        // Ask for an access token with the stored refresh token
+        $response = $this->refreshRequest($stored);
+        if ($this->refused($response)) {
+            // Drop a refused sign-in unless another request stored a newer one meanwhile
             $current = $this->refreshTokens->get();
-            if (! $retried && $current !== null && $current !== $stored) {
-                // Use the access token that request cached, if it has, before refreshing again
-                $cached = $this->cache->get($this->tokenKey());
-
-                return is_string($cached) && $cached !== '' ? $cached : $this->refreshToken(true);
+            if ($current === null || $current === $stored) {
+                $this->dropRefused($stored, $response->status());
             }
 
-            if ($current === $stored) {
-                $this->refreshTokens->forget();
+            // Use the access token that request cached, if it has
+            $cached = $this->cache->get($this->tokenKey());
+            if (is_string($cached) && $cached !== '') {
+                return $cached;
             }
 
-            throw AuthenticationFailed::signInExpired($status);
+            // Otherwise try the newer refresh token, once
+            $stored = $current;
+            $response = $this->refreshRequest($stored);
+            if ($this->refused($response)) {
+                $this->dropRefused($stored, $response->status());
+            }
         }
 
         if (! $response->successful()) {
-            throw AuthenticationFailed::tokenRefused($status);
+            throw AuthenticationFailed::tokenRefused($response->status());
         }
 
         // Read the access token, and keep a new refresh token when Bynder sends one
@@ -527,6 +523,54 @@ final readonly class Client
         $this->cacheToken($token, $response->json('expires_in'));
 
         return $token;
+    }
+
+    /**
+     * Ask the token endpoint for an access token with a refresh token and the client's credentials.
+     *
+     * @param  string  $refreshToken  The refresh token.
+     * @return Response The answer.
+     *
+     * @throws RateLimited When the token endpoint is rate-limited.
+     * @throws ServerUnavailable When the token endpoint answers with a transient error.
+     */
+    private function refreshRequest(string $refreshToken): Response
+    {
+        return $this->tokenRequest([
+            'grant_type' => 'refresh_token',
+            'refresh_token' => $refreshToken,
+            'client_id' => $this->configuration->value('client_id'),
+            'client_secret' => $this->configuration->value('client_secret'),
+        ]);
+    }
+
+    /**
+     * Whether the token endpoint refused a refresh token, which cannot then be used again.
+     *
+     * @param  Response  $response  The answer to the refresh.
+     * @return bool True for HTTP 400 or 401.
+     */
+    private function refused(Response $response): bool
+    {
+        return in_array($response->status(), [400, 401], true);
+    }
+
+    /**
+     * Drop a refused refresh token while it is still the stored one, and ask for a new sign-in.
+     *
+     * @param  string  $refused  The refresh token the token endpoint refused.
+     * @param  int  $status  The HTTP status of the refusal.
+     *
+     * @throws AuthenticationFailed Always.
+     */
+    private function dropRefused(string $refused, int $status): never
+    {
+        // Leave a newer one another request stored
+        if ($this->refreshTokens->get() === $refused) {
+            $this->refreshTokens->forget();
+        }
+
+        throw AuthenticationFailed::signInExpired($status);
     }
 
     /**

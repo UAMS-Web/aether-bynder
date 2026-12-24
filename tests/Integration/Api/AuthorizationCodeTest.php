@@ -421,6 +421,31 @@ it('refreshes again a minute before the access token expires', function (int $el
     'within the minute' => [3541, 2],
 ]);
 
+it('asks for a new sign-in when the refresh is refused after another request dropped the sign-in', function (): void {
+    // Store a sign-in, and have the refresh refused after another request dropped it
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => function () {
+            app(RefreshTokens::class)->forget();
+
+            return Http::response(['error' => 'invalid_grant'], 401);
+        },
+    ]);
+
+    // Search
+    $thrown = null;
+    try {
+        app(Client::class)->searchMedia();
+    } catch (AuthenticationFailed $authenticationFailed) {
+        $thrown = $authenticationFailed;
+    }
+
+    // Expect one refresh, the error asking for a new sign-in, and still no sign-in
+    expect(bacRequests('/oauth2/token'))->toHaveCount(1)
+        ->and($thrown?->getMessage())->toBe("Bynder's token endpoint refused the stored sign-in with HTTP 401. Sign in again from the Bynder utility.")
+        ->and(app(RefreshTokens::class)->get())->toBeNull();
+});
+
 it('tries a newer sign-in only once, and leaves one it did not send', function (): void {
     // Store a sign-in, and have every refresh refused while another request keeps storing newer ones
     app(RefreshTokens::class)->put('refresh-1');
