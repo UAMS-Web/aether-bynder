@@ -7,8 +7,14 @@ namespace UAMSWeb\Aether\Bynder;
 use Illuminate\Routing\Router;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
+use UAMSWeb\Aether\Bynder\Console\ListMetaproperties;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
+use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
+use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
+use UAMSWeb\Aether\Bynder\Import\BynderSource;
+use UAMSWeb\Aether\Bynder\Import\ImportSource;
 
 /**
  * Service provider for the add-on.
@@ -53,17 +59,25 @@ class ServiceProvider extends AddonServiceProvider
         // Build the settings from the config each time they are asked for
         $this->app->bind(Configuration::class, Configuration::fromConfig(...));
 
+        // Describe the file an import copies through the interface, so another source can stand in
+        $this->app->bind(ImportSource::class, BynderSource::class);
+
         // Limit each wait in a web request; a console or queued run waits as long as Bynder asks
         $this->app->bind(WaitLimit::class, fn (): WaitLimit => WaitLimit::forProcess($this->app->runningInConsole()));
     }
 
     /**
-     * Boot the add-on once Statamic has booted: register the Bynder utility,
-     * which reports whether the connection is configured, with the asset
-     * browser's test page and search as its routes.
+     * Boot the add-on once Statamic has booted: register the console command
+     * that lists the portal's metaproperties, and the Bynder utility,
+     * which reports whether the connection is configured and, for an
+     * authorization-code portal, whether someone has signed in, with the asset
+     * browser's test page and search and the sign-in as its routes.
      */
     public function bootAddon(): void
     {
+        // List the portal's metaproperties, to help write a mapping
+        $this->commands([ListMetaproperties::class]);
+
         // Register the utility when Statamic boots its utilities
         Utility::extend(function (): void {
             // Describe and render the utility, one call each, since the fluent setters return mixed.
@@ -75,17 +89,30 @@ class ServiceProvider extends AddonServiceProvider
                 // Pass names and set flags only, never a value
                 $configuration = $this->app->make(Configuration::class);
 
+                // For an authorization-code portal, whether someone has signed in, and where Bynder returns
+                $signIn = $configuration->usesAuthorizationCode() ? [
+                    'signedIn' => $this->app->make(Client::class)->signedIn(),
+                    'url' => cp_route('utilities.bynder.sign-in'),
+                    'redirectUri' => SignInController::redirectUri(),
+                ] : null;
+
                 return [
                     'configured' => $configuration->isConfigured(),
                     'settings' => $configuration->statuses(),
                     'browseUrl' => cp_route('utilities.bynder.browse'),
+                    'signIn' => $signIn,
+                    'signInResult' => session(SignInController::RESULT_KEY),
                 ];
             });
 
-            // Serve the asset browser's test page and search under the utility, behind its permission
+            // Serve the asset browser's test page and search, and the sign-in, under the utility, behind its permission
             $utility->routes(function (Router $router): void {
                 $router->get('browse', [BrowserController::class, 'show'])->name('browse');
                 $router->get('media', [BrowserController::class, 'media'])->name('media');
+                $router->get('sign-in', [SignInController::class, 'start'])->name('sign-in');
+                $router->get('callback', [SignInController::class, 'callback'])->name('callback');
+                $router->post('imports', [ImportController::class, 'store'])->name('imports.store');
+                $router->get('imports/{import}', [ImportController::class, 'show'])->name('imports.show');
             });
         });
     }
