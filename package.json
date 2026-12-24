@@ -15,7 +15,7 @@
         "@statamic/cms": "file:vendor/statamic/cms/resources/dist-package",
         "cspell": "^10.7.0",
         "laravel-vite-plugin": "^3.2.1",
-        "vite": "^8.4.2",
+        "vite": "^8.4.4",
         "vitest": "^5.1.2",
         "yaml": "^2.9.1"
     }
