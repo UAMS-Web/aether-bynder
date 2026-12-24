@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
@@ -13,12 +12,13 @@ use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\AuthenticationFailed;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
-use UAMSWeb\Aether\Bynder\Api\Exceptions\RateLimited;
-use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
 use UAMSWeb\Aether\Bynder\Api\Media;
 use UAMSWeb\Aether\Bynder\Api\Metaproperty;
 use UAMSWeb\Aether\Bynder\Api\MetapropertyOption;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
+
+// The client's test helpers, declared once whichever of its test files a worker loads first
+require_once __DIR__.'/helpers.php';
 
 /**
  * The API client normalizes Bynder's answers, authenticates, refreshes a
@@ -48,121 +48,6 @@ beforeEach(function (): void {
         'backoff_ms' => 100,
     ]);
 });
-
-/**
- * Read a JSON fixture of a Bynder answer.
- *
- * @param  string  $name  The fixture's file name, without `.json`.
- * @return array<array-key, mixed> The decoded answer.
- */
-function bynderFixture(string $name): array
-{
-    $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/'.$name.'.json'), true, flags: JSON_THROW_ON_ERROR);
-
-    return is_array($decoded) ? $decoded : [];
-}
-
-/**
- * The fake token endpoint's URL pattern.
- */
-function bynderTokenUrl(): string
-{
-    return 'https://portal.example.test/v6/authentication/oauth2/token';
-}
-
-/**
- * A successful token answer.
- *
- * @param  string  $token  The access token.
- * @param  ?int  $expiresIn  Its lifetime in seconds, or null to leave the field out.
- * @return array<string, int|string> The answer's body.
- */
-function bynderToken(string $token = 'oauth-token-1', ?int $expiresIn = 3600): array
-{
-    $body = ['access_token' => $token, 'token_type' => 'bearer'];
-    if ($expiresIn !== null) {
-        $body['expires_in'] = $expiresIn;
-    }
-
-    return $body;
-}
-
-/**
- * The requests sent so far whose URL contains a fragment.
- *
- * @param  string  $fragment  Part of the URL, such as `/v6/` or `/api/v4/media/`.
- * @return list<Request> The matching requests, in order.
- */
-function bynderRequests(string $fragment): array
-{
-    return array_values(Http::recorded(static fn (Request $request): bool => str_contains($request->url(), $fragment))
-        ->map(static fn (array $pair): Request => $pair[0])
-        ->all());
-}
-
-/**
- * A request's query string, decoded.
- *
- * @param  Request  $request  The request.
- * @return array<array-key, mixed> The query parameters.
- */
-function bynderQuery(Request $request): array
-{
-    parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
-
-    return $query;
-}
-
-/**
- * Run a call and return what it throws, or null.
- *
- * @param  Closure(): mixed  $call  The call.
- * @return ?Throwable What it threw.
- */
-function bynderThrown(Closure $call): ?Throwable
-{
-    try {
-        $call();
-    } catch (Throwable $throwable) {
-        return $throwable;
-    }
-
-    return null;
-}
-
-/**
- * The asset the `media` fixture normalizes to.
- */
-function bynderFixtureMedia(): Media
-{
-    return new Media(
-        id: 'A1B2C3D4-0000-4000-8000-000000000001',
-        name: 'Campus aerial',
-        type: 'image',
-        description: 'The campus from the north.',
-        thumbnails: [
-            'mini' => 'https://portal.example.test/m/1/mini-campus.jpg',
-            'thul' => 'https://portal.example.test/m/1/thul-campus.jpg',
-            'webimage' => 'https://portal.example.test/m/1/web-campus.jpg',
-        ],
-        tags: ['campus', 'aerial'],
-        metaproperties: [
-            'photographer' => ['Jane Example'],
-            'department' => ['Communications', 'Marketing'],
-            'limitedrights' => ['Editorial use only'],
-        ],
-        copyright: '2026 UAMS',
-        limited: true,
-        limitedDate: '2027-01-31T00:00:00Z',
-        watermarked: false,
-        isPublic: true,
-        archived: false,
-        dateCreated: '2026-01-02T03:04:05Z',
-        dateModified: '2026-02-03T04:05:06Z',
-        width: 4000,
-        height: 3000,
-    );
-}
 
 it('searches media with every filter and normalizes each item', function (): void {
     // Answer the token request and the search
@@ -656,158 +541,6 @@ it('raises an authentication error when the token endpoint refuses or sends no t
     'refused' => [['error' => 'invalid_client'], 401, "Bynder's token endpoint refused it with HTTP 401. Check BYNDER_CLIENT_ID and BYNDER_CLIENT_SECRET.", 401],
     'no token' => [['token_type' => 'bearer'], 200, "Bynder's token endpoint answered without an access token. Check BYNDER_CLIENT_ID and BYNDER_CLIENT_SECRET.", 0],
     'an empty token' => [['access_token' => ''], 200, "Bynder's token endpoint answered without an access token. Check BYNDER_CLIENT_ID and BYNDER_CLIENT_SECRET.", 0],
-]);
-
-it('retries a rate-limit with a doubling wait and then succeeds', function (): void {
-    // Rate-limit twice, then answer
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429)->push([], 429)->push(bynderFixture('media')),
-    ]);
-
-    // Fetch
-    $media = app(Client::class)->media('A1B2');
-
-    // Expect the asset after two waits of 100 and 200 ms
-    expect($media)->toEqual(bynderFixtureMedia())
-        ->and(bynderRequests('/api/v4/media/'))->toHaveCount(3);
-    Sleep::assertSequence([Sleep::for(100)->milliseconds(), Sleep::for(200)->milliseconds()]);
-});
-
-it('waits as long as Bynder asks in Retry-After', function (string $retryAfter, int $milliseconds): void {
-    // Rate-limit once with a Retry-After in whole seconds
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => $retryAfter])->push(bynderFixture('media')),
-    ]);
-
-    // Fetch
-    app(Client::class)->media('A1B2');
-
-    // Expect one wait of that many seconds
-    Sleep::assertSequence([Sleep::for($milliseconds)->milliseconds()]);
-})->with([
-    'seven seconds' => ['7', 7000],
-    'no wait' => ['0', 0],
-]);
-
-it('ignores a Retry-After that is not a number of seconds', function (string $retryAfter): void {
-    // Rate-limit once with an unusable Retry-After
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => $retryAfter])->push(bynderFixture('media')),
-    ]);
-
-    // Fetch
-    app(Client::class)->media('A1B2');
-
-    // Expect the configured wait
-    Sleep::assertSequence([Sleep::for(100)->milliseconds()]);
-})->with([
-    'a date' => ['Wed, 21 Oct 2026 07:28:00 GMT'],
-    'a negative number' => ['-1'],
-    'a fraction' => ['1.5'],
-]);
-
-it('raises a rate-limit error once the retries are spent', function (): void {
-    // Allow two retries, and rate-limit every request
-    config()->set('aether-bynder.retries', 2);
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::response([], 429),
-    ]);
-
-    // Expect the typed error after three requests and two waits
-    $thrown = bynderThrown(fn () => app(Client::class)->media('A1B2'));
-    expect($thrown)->toBeInstanceOf(RateLimited::class)
-        ->and($thrown?->getMessage())->toBe('Bynder rate-limited the request for api/v4/media/A1B2/ after 2 retries. Bynder pauses a client that exceeds its limit; try again in a few minutes.')
-        ->and($thrown?->getCode())->toBe(429)
-        ->and(bynderRequests('/api/v4/media/'))->toHaveCount(3);
-    Sleep::assertSequence([Sleep::for(100)->milliseconds(), Sleep::for(200)->milliseconds()]);
-});
-
-it('does not retry when no retries are configured', function (): void {
-    // Allow no retries, and rate-limit the request
-    config()->set('aether-bynder.retries', 0);
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::response([], 429),
-    ]);
-
-    // Expect the typed error at once
-    expect(bynderThrown(fn () => app(Client::class)->media('A1B2')))->toBeInstanceOf(RateLimited::class)
-        ->and(bynderRequests('/api/v4/media/'))->toHaveCount(1);
-    Sleep::assertNeverSlept();
-});
-
-it('retries a transient server answer and then raises an unavailable error', function (int $status): void {
-    // Allow one retry, and fail every request with the status
-    config()->set('aether-bynder.retries', 1);
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => Http::response([], $status),
-    ]);
-
-    // Expect the typed error after two requests and one wait
-    $thrown = bynderThrown(fn () => app(Client::class)->media('A1B2'));
-    expect($thrown)->toBeInstanceOf(ServerUnavailable::class)
-        ->and($thrown?->getMessage())->toBe("Bynder was unavailable for api/v4/media/A1B2/ after 1 retries (last: HTTP {$status}).")
-        ->and($thrown?->getCode())->toBe($status)
-        ->and(bynderRequests('/api/v4/media/'))->toHaveCount(2);
-    Sleep::assertSequence([Sleep::for(100)->milliseconds()]);
-})->with([500, 502, 503, 504]);
-
-it('retries a failed connection and then raises an unavailable error', function (): void {
-    // Allow one retry, and fail every connection
-    config()->set('aether-bynder.retries', 1);
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => static fn (): never => throw new ConnectionException('Could not resolve host'),
-    ]);
-
-    // Expect the typed error after one wait
-    $thrown = bynderThrown(fn () => app(Client::class)->media('A1B2'));
-    expect($thrown)->toBeInstanceOf(ServerUnavailable::class)
-        ->and($thrown?->getMessage())->toBe('Bynder was unavailable for api/v4/media/A1B2/ after 1 retries (last: no connection).')
-        ->and($thrown?->getCode())->toBe(0);
-    Sleep::assertSequence([Sleep::for(100)->milliseconds()]);
-});
-
-it('recovers from a failed connection when a retry connects', function (): void {
-    // Fail the first connection, then answer
-    $calls = 0;
-    Http::fake([
-        bynderTokenUrl() => Http::response(bynderToken()),
-        'portal.example.test/api/v4/media/*' => static function () use (&$calls) {
-            $calls++;
-            if ($calls === 1) {
-                throw new ConnectionException('Could not resolve host');
-            }
-
-            return Http::response(bynderFixture('media'));
-        },
-    ]);
-
-    // Expect the asset after one wait
-    expect(app(Client::class)->media('A1B2'))->toEqual(bynderFixtureMedia());
-    Sleep::assertSequence([Sleep::for(100)->milliseconds()]);
-});
-
-it('types a rate-limit or a transient answer from the token endpoint', function (int $status, string $class, string $message): void {
-    // Answer the token request with a rate-limit or a server error
-    Http::fake([
-        bynderTokenUrl() => Http::response([], $status),
-    ]);
-
-    // Expect the typed error, and no API request
-    $thrown = bynderThrown(fn () => app(Client::class)->media('A1B2'));
-    expect($thrown instanceof Throwable ? $thrown::class : null)->toBe($class)
-        ->and($thrown?->getMessage())->toBe($message)
-        ->and(bynderRequests('/api/v4/'))->toHaveCount(0);
-})->with([
-    'rate-limited' => [429, RateLimited::class, 'Bynder rate-limited the request for v6/authentication/oauth2/token after 0 retries. Bynder pauses a client that exceeds its limit; try again in a few minutes.'],
-    'unavailable' => [503, ServerUnavailable::class, 'Bynder was unavailable for v6/authentication/oauth2/token after 0 retries (last: HTTP 503).'],
-    'a bad gateway' => [502, ServerUnavailable::class, 'Bynder was unavailable for v6/authentication/oauth2/token after 0 retries (last: HTTP 502).'],
 ]);
 
 it('refuses an asset id that is empty or only dots, before any request', function (string $id): void {

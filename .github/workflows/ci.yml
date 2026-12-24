@@ -82,6 +82,9 @@ jobs:
       # See RUNNER LEGS in the header.
       windows-jobs: pest
       mutate-paths: src
+      # The import test that runs a job through a `database` queue and `queue:work` needs SQLite,
+      # which the Windows runner's PHP lacks (UAMS-Web/aether-bynder#7).
+      extensions: pdo_sqlite
       # Reports, per test file a pull request changes, how it fares against the base branch's
       # source. It never gates. `tests/Unit` boots nothing; no other directory is measured yet.
       changed-tests: true

@@ -39,13 +39,49 @@ return [
     // Optional: the connection is configured without it.
     'container' => env('BYNDER_CONTAINER'),
 
+    // The folder in that container an imported asset is saved in, such as
+    // `bynder`. Optional: without it, assets are saved at the container's root.
+    'folder' => env('BYNDER_FOLDER'),
+
+    // The Bynder derivative to import in place of the original file, named as
+    // Bynder names its thumbnails, such as `webimage`. Optional: without it,
+    // the original file is imported.
+    'derivative' => env('BYNDER_DERIVATIVE'),
+
+    // How the OAuth client signs in when no permanent token is set:
+    // `client_credentials` (the default) or `authorization_code`, for a portal
+    // that allows only the authorization-code grant. With
+    // `authorization_code`, a person signs in to Bynder from the Bynder
+    // utility, and the refresh token is kept encrypted in the cache store.
+    'grant' => env('BYNDER_GRANT', 'client_credentials'),
+
     // How many times a request is retried after a rate-limit (HTTP 429) or a
     // transient server answer (HTTP 500, 502, 503 or 504, or no connection)
     // before the client gives up. A whole number, 0 or more.
     'retries' => env('BYNDER_RETRIES', 3),
 
     // The first wait before a retry, in milliseconds. It doubles on each
-    // further retry; a `Retry-After` header from Bynder takes its place.
+    // further retry; a `Retry-After` header from Bynder takes its place. In a
+    // web request no single wait exceeds 30 seconds: a doubling wait is cut
+    // to it, and a longer `Retry-After` gives up at once. A console or queued
+    // run waits as long as Bynder asks.
     'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),
+
+    // Which Bynder value fills which asset field when an asset is imported:
+    // field handles of the container's asset blueprint, each mapped to a
+    // source. A source is `name`, `description`, `copyright`, `tags`, or
+    // `property:<name>` for a metaproperty, named as
+    // `php artisan aether-bynder:metaproperties` lists them. A field the
+    // blueprint lacks is skipped, and a value an editor has entered is kept.
+    'mapping' => [
+        'title' => 'name',
+        'caption' => 'description',
+    ],
+
+    // A container's own mapping, laid over `mapping` field by field and keyed
+    // by the container's handle. Map a field to null to drop a default. For
+    // example, for images whose photographer is a metaproperty:
+    // 'images' => ['creator' => 'property:photographer', 'title' => null],
+    'container_mappings' => [],
 
 ];

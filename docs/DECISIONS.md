@@ -85,3 +85,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Waiting for UAMS legal before declaring a license.
 
 **Companion.** `UAMS-Web/aether-bynder#20`.
+
+## 2026-12-24: A wait before a retry is bounded at 30 seconds in a web request (UAMS-Web/aether-bynder#24)
+
+**Decision.** In a web request no single wait before a retry exceeds 30 seconds: a doubling wait is cut to 30 seconds, and a `Retry-After` longer than that raises `RateLimited` (HTTP 429) or `ServerUnavailable` (a transient answer) at once. A console command or a queue worker, such as the scheduled sync in #12, waits as long as Bynder asks. `Api\WaitLimit` carries the bound, bound by the service provider from `runningInConsole()`.
+
+**Why.** Bynder documents a five-minute pause for a client over its limit, and the client waited with `Sleep` inside the request, so a long `Retry-After` would hold a Control Panel request open past a web server's timeout. A queued run has no such timeout and should finish once the limit clears.
+
+**Rejected.** One 30-second cap everywhere: the sync would give up on limits Bynder clears in minutes. No cap: a web request could hang for minutes past the timeout.
+
+**Residual.** 30 seconds is the ticket's example, not a measured limit, and whether Bynder sends `Retry-After` on a 429 at all is not verified; only the 429 status is documented.
