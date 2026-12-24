@@ -10,7 +10,10 @@ use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
+use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
+use UAMSWeb\Aether\Bynder\Import\BynderSource;
+use UAMSWeb\Aether\Bynder\Import\ImportSource;
 
 /**
  * Service provider for the add-on.
@@ -54,6 +57,9 @@ class ServiceProvider extends AddonServiceProvider
     {
         // Build the settings from the config each time they are asked for
         $this->app->bind(Configuration::class, Configuration::fromConfig(...));
+
+        // Describe the file an import copies through the interface, so another source can stand in
+        $this->app->bind(ImportSource::class, BynderSource::class);
 
         // Limit each wait in a web request; a console or queued run waits as long as Bynder asks
         $this->app->bind(WaitLimit::class, fn (): WaitLimit => WaitLimit::forProcess($this->app->runningInConsole()));
@@ -100,6 +106,8 @@ class ServiceProvider extends AddonServiceProvider
                 $router->get('media', [BrowserController::class, 'media'])->name('media');
                 $router->get('sign-in', [SignInController::class, 'start'])->name('sign-in');
                 $router->get('callback', [SignInController::class, 'callback'])->name('callback');
+                $router->post('imports', [ImportController::class, 'store'])->name('imports.store');
+                $router->get('imports/{import}', [ImportController::class, 'show'])->name('imports.show');
             });
         });
     }

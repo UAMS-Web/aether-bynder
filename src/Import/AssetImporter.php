@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\Bynder\Import;
+
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+use Statamic\Assets\Asset;
+use Statamic\Assets\AssetContainer;
+use Statamic\Assets\AssetUploader;
+use Statamic\Assets\QueryBuilder;
+use Statamic\Facades\AssetContainer as AssetContainers;
+use Statamic\Filesystem\FlysystemAdapter;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
+use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\MissingConfiguration;
+
+/**
+ * Copies a Bynder asset's file into the configured Statamic asset container
+ * (UAMS-Web/aether-bynder#7).
+ *
+ * The file is saved through Statamic's asset API (`Asset::upload`), so its
+ * metadata is written and the upload events fire, and the asset records the
+ * Bynder id as `bynder_id`. A Bynder asset already imported into the
+ * container is returned rather than imported again, and one import of an id
+ * runs at a time, held apart by a lock in the default cache store. The file downloads to a temporary file first, so a failed
+ * download leaves no asset behind.
+ */
+final readonly class AssetImporter
+{
+    /**
+     * The asset data key that holds the Bynder id.
+     */
+    public const string ID_KEY = 'bynder_id';
+
+    /**
+     * How long, in seconds, an import holds its lock at most.
+     */
+    private const int LOCK_TTL = 600;
+
+    /**
+     * How many numbered names are tried before a folder counts as full.
+     */
+    private const int MAX_NAMES = 1000;
+
+    /**
+     * @param  ImportSource  $source  Describes the file to copy.
+     * @param  Configuration  $configuration  The add-on's settings.
+     * @param  Http  $http  The HTTP client factory the file downloads through.
+     * @param  ?string  $temporaryDirectory  Where a download is kept until it is saved; the system's temporary directory when null.
+     * @param  int  $lockWait  How long, in seconds, an import waits for another import of the same id.
+     */
+    public function __construct(
+        private ImportSource $source,
+        private Configuration $configuration,
+        private Http $http,
+        private ?string $temporaryDirectory = null,
+        private int $lockWait = 30,
+    ) {}
+
+    /**
+     * Import a Bynder asset, or find the one already imported.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @return ImportResult The asset, and whether this import created it.
+     *
+     * @throws ImportFailed When the import cannot be completed; nothing is saved.
+     * @throws BynderRequestFailed When Bynder cannot describe the asset; nothing is saved.
+     * @throws MissingConfiguration When the connection is not configured; nothing is saved.
+     */
+    public function import(string $bynderId): ImportResult
+    {
+        // An id is needed, and a container to save into
+        $bynderId = trim($bynderId);
+        if ($bynderId === '') {
+            throw ImportFailed::emptyId();
+        }
+
+        $container = $this->container();
+
+        // Run one import of an id at a time, so two cannot both create it
+        $lock = Cache::lock('aether-bynder.import.'.hash('sha256', $container->handle()."\n".$bynderId), self::LOCK_TTL);
+        try {
+            $lock->block($this->lockWait);
+        } catch (LockTimeoutException) {
+            throw ImportFailed::busy($bynderId);
+        }
+
+        try {
+            return $this->importInto($container, $bynderId);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * The asset already imported from a Bynder id into a container.
+     *
+     * @param  AssetContainer  $container  The container.
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @return ?Asset The asset, or null when none was imported.
+     */
+    public static function existing(AssetContainer $container, string $bynderId): ?Asset
+    {
+        /** @var QueryBuilder $query Statamic declares no return type for `queryAssets`. */
+        $query = $container->queryAssets();
+        $query->where(self::ID_KEY, $bynderId);
+
+        $asset = $query->first();
+
+        return $asset instanceof Asset ? $asset : null;
+    }
+
+    /**
+     * Import into a container, holding the id's lock.
+     *
+     * @param  AssetContainer  $container  The container.
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @return ImportResult The asset, and whether this import created it.
+     *
+     * @throws ImportFailed When the import cannot be completed.
+     */
+    private function importInto(AssetContainer $container, string $bynderId): ImportResult
+    {
+        // Return the asset already imported
+        $existing = self::existing($container, $bynderId);
+        if ($existing instanceof Asset) {
+            return new ImportResult($existing, false);
+        }
+
+        // Download the file before anything is saved, and remove the download whatever happens
+        $source = $this->source->describe($bynderId);
+        $download = $this->download($bynderId, $source);
+        try {
+            // Save it under a free, safe name, recording the Bynder id
+            $path = $this->freePath($container, $bynderId, $source);
+            $asset = $container->makeAsset($path);
+            $asset->set(self::ID_KEY, $bynderId);
+            // `upload` returns false, though its docblock says the asset, when an `AssetCreating` listener stops it
+            $uploaded = $asset->upload(new UploadedFile($download, basename($path), null, null, true));
+            if ($uploaded !== $asset) {
+                throw ImportFailed::refused($bynderId);
+            }
+        } finally {
+            if (is_file($download)) {
+                unlink($download);
+            }
+        }
+
+        return new ImportResult($asset, true);
+    }
+
+    /**
+     * The configured asset container.
+     *
+     * @return AssetContainer The container.
+     *
+     * @throws ImportFailed When none is set, or the one named does not exist.
+     */
+    private function container(): AssetContainer
+    {
+        $handle = $this->configuration->value('container');
+        $container = $handle === null ? null : AssetContainers::find($handle);
+        if (! $container instanceof AssetContainer) {
+            throw ImportFailed::noContainer($handle);
+        }
+
+        return $container;
+    }
+
+    /**
+     * Download a source file to a temporary file.
+     *
+     * @param  string  $bynderId  The Bynder asset's id, for the error.
+     * @param  SourceFile  $source  The file.
+     * @return string The temporary file's path.
+     *
+     * @throws ImportFailed When the download fails; the temporary file is removed.
+     */
+    private function download(string $bynderId, SourceFile $source): string
+    {
+        // Stream the file to disk rather than holding it in memory
+        $path = (string) tempnam($this->temporaryDirectory ?? sys_get_temp_dir(), 'bynder-import-');
+        try {
+            $response = $this->http->sink($path)->get($source->url);
+        } catch (ConnectionException) {
+            $response = null;
+        }
+
+        // Keep the file only when the download succeeded
+        if ($response === null || ! $response->successful()) {
+            unlink($path);
+
+            throw ImportFailed::download($bynderId, $response?->status());
+        }
+
+        return $path;
+    }
+
+    /**
+     * A path in the configured folder that no file holds yet, named after the
+     * asset (or its id, or `bynder-asset`, when the name gives nothing usable)
+     * and numbered from 2 when the name is taken.
+     *
+     * @param  AssetContainer  $container  The container.
+     * @param  string  $bynderId  The Bynder asset's id, named when the asset's name gives nothing usable.
+     * @param  SourceFile  $source  The file.
+     * @return string The path, relative to the container.
+     *
+     * @throws ImportFailed When every numbered name is taken.
+     */
+    private function freePath(AssetContainer $container, string $bynderId, SourceFile $source): string
+    {
+        // Make the folder and the name safe, falling back to the id for a name with nothing usable
+        /** @var string $folder Statamic declares no return type for `getSafePath`, which returns a string. */
+        $folder = AssetUploader::getSafePath($this->configuration->value('folder') ?? '');
+        $prefix = $folder === '' ? '' : $folder.'/';
+        $name = Str::slug(pathinfo($source->name, PATHINFO_FILENAME));
+        if ($name === '') {
+            $name = Str::slug($bynderId);
+        }
+
+        if ($name === '') {
+            $name = 'bynder-asset';
+        }
+
+        // Try the name, then numbered names, until one is free
+        /** @var FlysystemAdapter $disk Statamic's fluent getter declares no return type; a saved container always has a disk. */
+        $disk = $container->disk();
+        for ($number = 1; $number <= self::MAX_NAMES; $number++) {
+            $path = $prefix.$name.($number === 1 ? '' : '-'.$number).'.'.$source->extension;
+            if (! $disk->exists($path)) {
+                return $path;
+            }
+        }
+
+        throw ImportFailed::noFreeName($bynderId);
+    }
+}

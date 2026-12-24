@@ -75,6 +75,8 @@ it('reports each variable as set or not set and never a value', function (): voi
         ['variable' => 'BYNDER_CLIENT_SECRET', 'set' => true],
         ['variable' => 'BYNDER_PERMANENT_TOKEN', 'set' => false],
         ['variable' => 'BYNDER_CONTAINER', 'set' => false],
+        ['variable' => 'BYNDER_FOLDER', 'set' => false],
+        ['variable' => 'BYNDER_DERIVATIVE', 'set' => false],
     ]);
 });
 

@@ -29,6 +29,8 @@ final readonly class Configuration
         'client_secret' => 'BYNDER_CLIENT_SECRET',
         'permanent_token' => 'BYNDER_PERMANENT_TOKEN',
         'container' => 'BYNDER_CONTAINER',
+        'folder' => 'BYNDER_FOLDER',
+        'derivative' => 'BYNDER_DERIVATIVE',
     ];
 
     /**
