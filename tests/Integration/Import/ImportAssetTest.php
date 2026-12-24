@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -266,6 +267,24 @@ it('runs once', function (): void {
 
     // Expect one
     expect($tries->tries)->toBe(1);
+});
+
+it('may run nine minutes, less than the ten its locks last', function (): void {
+    // Read the job's time limit
+    $timeout = new ReflectionClass(ImportAsset::class)->getAttributes(Timeout::class)[0]->newInstance();
+
+    // Expect nine minutes
+    expect($timeout->timeout)->toBe(540);
+});
+
+it('records an id of dots as invalid', function (): void {
+    // Run the job for an id no Bynder asset has
+    Http::fake();
+    new ImportAsset('import-1', '..')->handle(app(AssetImporter::class), app(ImportStatuses::class));
+
+    // Expect the import's own message
+    expect(app(ImportStatuses::class)->get('import-1'))->toBe(['state' => 'failed', 'bynderId' => '..', 'message' => 'The Bynder asset id .. is not valid.']);
+    Http::assertNothingSent();
 });
 
 it('queues an import and reports it as queued', function (): void {

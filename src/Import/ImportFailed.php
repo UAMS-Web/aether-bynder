@@ -65,6 +65,29 @@ final class ImportFailed extends RuntimeException
      * @param  ?int  $status  The HTTP status, or null when no connection was made.
      * @return self The exception.
      */
+    /**
+     * The Bynder id is made only of dots, which no Bynder asset has.
+     *
+     * @param  string  $bynderId  The id.
+     * @return self The exception.
+     */
+    public static function invalidId(string $bynderId): self
+    {
+        return new self("The Bynder asset id {$bynderId} is not valid.");
+    }
+
+    /**
+     * The file's type is not one Statamic allows to be uploaded.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @param  string  $extension  The file's extension.
+     * @return self The exception.
+     */
+    public static function notAllowed(string $bynderId, string $extension): self
+    {
+        return new self("The file of the Bynder asset {$bynderId} is a .{$extension} file, which Statamic does not allow to be uploaded. Nothing was saved.");
+    }
+
     public static function download(string $bynderId, ?int $status): self
     {
         $cause = $status === null ? 'no connection' : "HTTP {$status}";

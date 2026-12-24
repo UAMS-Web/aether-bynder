@@ -57,7 +57,8 @@ An import copies a Bynder asset's file into the `BYNDER_CONTAINER` container, so
 
 - **Importing the same Bynder asset again returns the asset already imported**, found by its `bynder_id`, rather than copying it a second time, and two imports of one id never run at once.
 - **The filename comes from the asset's name**, lowercased with anything but letters, digits and hyphens replaced (`Campus Aerial (final)` becomes `campus-aerial-final.jpg`), or from its Bynder id when the name gives nothing usable. When a file already holds the name, `-2`, `-3` and so on are added.
-- **A failed download saves nothing**: the file is downloaded to a temporary file first, which is removed whatever happens.
+- **A failed download saves nothing**: the file is downloaded to a temporary file first, which is removed whatever happens. A download may take five minutes.
+- **Only a type Statamic allows to be uploaded is saved**: the same list a Control Panel upload is checked against, with `statamic.assets.additional_uploadable_extensions`. The container's source preset applies as it does to an upload.
 
 Imports run on the queue, so a large file does not hold up the request. Two routes of the Bynder utility start one and report it, behind the utility's permission; starting one also needs permission to upload to the container:
 

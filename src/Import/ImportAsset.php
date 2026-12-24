@@ -6,6 +6,7 @@ namespace UAMSWeb\Aether\Bynder\Import;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
@@ -17,9 +18,12 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
 /**
  * Imports a Bynder asset on the queue, so a large file does not hold up the
  * request, and records the outcome in `ImportStatuses`. It runs once, since
- * an import reports its own failure.
+ * an import reports its own failure, and may take nine minutes: enough for
+ * the five-minute download and the lock waits, and less than the ten minutes
+ * an import's locks are held at most, so a killed run's locks expire.
  */
 #[Tries(1)]
+#[Timeout(540)]
 final class ImportAsset implements ShouldQueue
 {
     use InteractsWithQueue;

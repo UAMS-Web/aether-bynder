@@ -7,7 +7,10 @@ namespace UAMSWeb\Aether\Bynder\Import;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Statamic\Assets\Asset;
 use Statamic\Assets\AssetContainer;
@@ -15,7 +18,8 @@ use Statamic\Assets\AssetUploader;
 use Statamic\Assets\QueryBuilder;
 use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Filesystem\FlysystemAdapter;
-use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Statamic\Rules\AllowedFile;
+use Symfony\Component\Mime\MimeTypes;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Configuration;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
@@ -42,6 +46,11 @@ final readonly class AssetImporter
      * How long, in seconds, an import holds its lock at most.
      */
     private const int LOCK_TTL = 600;
+
+    /**
+     * How long, in seconds, a file's download may take, so a large original can finish.
+     */
+    public const int DOWNLOAD_TIMEOUT = 300;
 
     /**
      * How many numbered names are tried before a folder counts as full.
@@ -79,6 +88,10 @@ final readonly class AssetImporter
         $bynderId = trim($bynderId);
         if ($bynderId === '') {
             throw ImportFailed::emptyId();
+        }
+
+        if (trim($bynderId, '.') === '') {
+            throw ImportFailed::invalidId($bynderId);
         }
 
         $container = $this->container();
@@ -137,15 +150,14 @@ final readonly class AssetImporter
         $source = $this->source->describe($bynderId);
         $download = $this->download($bynderId, $source);
         try {
-            // Save it under a free, safe name, recording the Bynder id
-            $path = $this->freePath($container, $bynderId, $source);
-            $asset = $container->makeAsset($path);
-            $asset->set(self::ID_KEY, $bynderId);
-            // `upload` returns false, though its docblock says the asset, when an `AssetCreating` listener stops it
-            $uploaded = $asset->upload(new UploadedFile($download, basename($path), null, null, true));
-            if ($uploaded !== $asset) {
-                throw ImportFailed::refused($bynderId);
+            // Refuse a type Statamic would refuse from a Control Panel upload, giving the file's real type so a source preset applies
+            $file = new UploadedFile($download, 'bynder.'.$source->extension, new MimeTypes()->guessMimeType($download), null, true);
+            if (Validator::make(['file' => $file], ['file' => [new AllowedFile]])->fails()) {
+                throw ImportFailed::notAllowed($bynderId, $source->extension);
             }
+
+            // Choose the name and save under the container's lock, so imports of different ids cannot take one name
+            $asset = $this->save($container, $bynderId, $source, $file);
         } finally {
             if (is_file($download)) {
                 unlink($download);
@@ -153,6 +165,52 @@ final readonly class AssetImporter
         }
 
         return new ImportResult($asset, true);
+    }
+
+    /**
+     * Save a downloaded file under a free, safe name, recording the Bynder id,
+     * holding the container's lock.
+     *
+     * @param  AssetContainer  $container  The container.
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @param  SourceFile  $source  The file's description.
+     * @param  UploadedFile  $file  The downloaded file.
+     * @return Asset The saved asset.
+     *
+     * @throws ImportFailed When another import holds the container, no name is free, or a listener stops the save.
+     */
+    private function save(AssetContainer $container, string $bynderId, SourceFile $source, UploadedFile $file): Asset
+    {
+        $lock = Cache::lock('aether-bynder.import-container.'.hash('sha256', $container->handle()), self::LOCK_TTL);
+        try {
+            $lock->block($this->lockWait);
+        } catch (LockTimeoutException) {
+            throw ImportFailed::busy($bynderId);
+        }
+
+        try {
+            // Save it under a free, safe name, recording the Bynder id
+            $path = $this->freePath($container, $bynderId, $source);
+            $asset = $container->makeAsset($path);
+            $asset->set(self::ID_KEY, $bynderId);
+
+            // `upload` returns false, though its docblock says the asset, when an `AssetCreating` listener stops it
+            $uploaded = $asset->upload($file);
+            if ($uploaded !== $asset) {
+                throw ImportFailed::refused($bynderId);
+            }
+
+            // An `AssetSaving` listener stops the save after the file is written, so remove the file it leaves
+            if (! self::existing($container, $bynderId) instanceof Asset) {
+                self::disk($container)->delete($path);
+
+                throw ImportFailed::refused($bynderId);
+            }
+
+            return $asset;
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -184,18 +242,26 @@ final readonly class AssetImporter
      */
     private function download(string $bynderId, SourceFile $source): string
     {
-        // Stream the file to disk rather than holding it in memory
+        // Stream the file to disk rather than holding it in memory, allowing a large original time to finish
         $path = (string) tempnam($this->temporaryDirectory ?? sys_get_temp_dir(), 'bynder-import-');
+        $response = null;
         try {
-            $response = $this->http->sink($path)->get($source->url);
-        } catch (ConnectionException) {
-            $response = null;
+            $response = $this->http->timeout(self::DOWNLOAD_TIMEOUT)->sink($path)->get($source->url);
+        } catch (ConnectionException $connectionException) {
+            // Log the cause, without the signed URL
+            Log::warning('The file of a Bynder asset could not be downloaded.', [
+                'bynder_id' => $bynderId,
+                'host' => parse_url($source->url, PHP_URL_HOST),
+                'error' => preg_replace('~https?://\S+~', '[url]', $connectionException->getMessage()),
+            ]);
+        } finally {
+            // Keep the file only when the download succeeded
+            if ($response?->successful() !== true && is_file($path)) {
+                unlink($path);
+            }
         }
 
-        // Keep the file only when the download succeeded
-        if ($response === null || ! $response->successful()) {
-            unlink($path);
-
+        if ($response?->successful() !== true) {
             throw ImportFailed::download($bynderId, $response?->status());
         }
 
@@ -217,8 +283,9 @@ final readonly class AssetImporter
     private function freePath(AssetContainer $container, string $bynderId, SourceFile $source): string
     {
         // Make the folder and the name safe, falling back to the id for a name with nothing usable
-        /** @var string $folder Statamic declares no return type for `getSafePath`, which returns a string. */
-        $folder = AssetUploader::getSafePath($this->configuration->value('folder') ?? '');
+        /** @var string $safe Statamic declares no return type for `getSafePath`, which returns a string. */
+        $safe = AssetUploader::getSafePath($this->configuration->value('folder') ?? '');
+        $folder = implode('/', array_filter(explode('/', $safe), static fn (string $segment): bool => trim($segment, '.') !== ''));
         $prefix = $folder === '' ? '' : $folder.'/';
         $name = Str::slug(pathinfo($source->name, PATHINFO_FILENAME));
         if ($name === '') {
@@ -230,8 +297,7 @@ final readonly class AssetImporter
         }
 
         // Try the name, then numbered names, until one is free
-        /** @var FlysystemAdapter $disk Statamic's fluent getter declares no return type; a saved container always has a disk. */
-        $disk = $container->disk();
+        $disk = self::disk($container);
         for ($number = 1; $number <= self::MAX_NAMES; $number++) {
             $path = $prefix.$name.($number === 1 ? '' : '-'.$number).'.'.$source->extension;
             if (! $disk->exists($path)) {
@@ -240,5 +306,19 @@ final readonly class AssetImporter
         }
 
         throw ImportFailed::noFreeName($bynderId);
+    }
+
+    /**
+     * A container's disk.
+     *
+     * @param  AssetContainer  $container  The container.
+     * @return FlysystemAdapter The disk.
+     */
+    private static function disk(AssetContainer $container): FlysystemAdapter
+    {
+        /** @var FlysystemAdapter $disk Statamic's fluent getter declares no return type; a saved container always has a disk. */
+        $disk = $container->disk();
+
+        return $disk;
     }
 }

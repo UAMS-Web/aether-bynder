@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
@@ -11,6 +13,7 @@ use Illuminate\Support\Sleep;
 use Statamic\Assets\Asset;
 use Statamic\Assets\AssetContainer;
 use Statamic\Events\AssetCreating;
+use Statamic\Events\AssetSaving;
 use Statamic\Events\AssetUploaded;
 use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Facades\Stache;
@@ -66,6 +69,7 @@ beforeEach(function (): void {
         'retries' => 0,
         'backoff_ms' => 100,
     ]);
+    config()->set('statamic.assets.additional_uploadable_extensions', ['heic2']);
 });
 
 afterEach(function (): void {
@@ -316,6 +320,8 @@ it('makes the name and the folder safe', function (string $name, string $id, ?st
     'a name with nothing usable, by its id' => ['***', 'A1B2', 'bynder', 'bynder/a1b2.jpg'],
     'neither name nor id usable' => ['***', '***', 'bynder', 'bynder/bynder-asset.jpg'],
     'no folder' => ['Campus aerial', 'A1', null, 'campus-aerial.jpg'],
+    'a folder of dots' => ['Campus aerial', 'A1', '../..', 'campus-aerial.jpg'],
+    'dot segments in a folder' => ['Campus aerial', 'A1', 'a/../b/./c', 'a/b/c/campus-aerial.jpg'],
     'a nested folder with unsafe characters' => ['Campus aerial', 'A1', 'from bynder/2026#1', 'from-bynder/2026-1/campus-aerial.jpg'],
 ]);
 
@@ -358,17 +364,27 @@ it('fails on a file with no usable extension, and downloads nothing', function (
     'punctuation' => ['https://files.example.test/originals/campus.j-g'],
 ]);
 
-it('keeps an extension of up to ten letters and digits, in lowercase', function (string $download, string $expected): void {
+it('keeps an allowed extension, in lowercase', function (string $download, string $expected): void {
     // Give the download location
     bimFakeBynder(download: $download);
 
     // Expect the path with the extension
     expect(bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001')->asset->path())->toBe($expected);
 })->with([
-    'ten characters' => ['https://files.example.test/o/campus.ABCDEFGH10', 'bynder/campus-aerial.abcdefgh10'],
-    'one character' => ['https://files.example.test/o/campus.z', 'bynder/campus-aerial.z'],
-    'an encoded path' => ['https://files.example.test/o/campus%2Efinal%2EJPEG', 'bynder/campus-aerial.jpeg'],
+    'uppercase' => ['https://files.example.test/o/campus.JPEG', 'bynder/campus-aerial.jpeg'],
+    'an encoded path' => ['https://files.example.test/o/campus%2Efinal%2ETXT', 'bynder/campus-aerial.txt'],
+    'one Statamic is configured to allow' => ['https://files.example.test/o/campus.heic2', 'bynder/campus-aerial.heic2'],
 ]);
+
+it('refuses a type Statamic does not allow to be uploaded, and saves nothing', function (string $extension): void {
+    // Serve the file under the extension
+    bimFakeBynder(download: 'https://files.example.test/o/campus.'.$extension.'?signature=abc');
+
+    // Expect the error naming the type, and nothing left anywhere
+    expect(bimThrown()?->getMessage())->toBe("The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is a .{$extension} file, which Statamic does not allow to be uploaded. Nothing was saved.")
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+})->with(['html' => ['html'], 'php' => ['php'], 'php template' => ['phtml'], 'unknown' => ['z']]);
 
 it('leaves no asset, no file and no download behind when the download fails', function (mixed $file, string $cause): void {
     // Fail the file's download
@@ -404,6 +420,15 @@ it('raises a Bynder error describing the asset, and saves nothing', function ():
     expect(bimThrown())->toBeInstanceOf(NotFound::class)
         ->and(bimFiles())->toBe([]);
 });
+
+it('refuses an id of dots, before any request', function (string $id): void {
+    // Import an id no Bynder asset has
+    Http::fake();
+
+    // Expect the error, and nothing sent
+    expect(bimThrown($id)?->getMessage())->toBe("The Bynder asset id {$id} is not valid.");
+    Http::assertNothingSent();
+})->with(['one' => ['.'], 'two' => ['..']]);
 
 it('refuses an empty id, before any request', function (string $id): void {
     // Import an empty id
@@ -476,4 +501,98 @@ it('takes the source description through the interface', function (): void {
     // Expect the stand-in's file and name
     expect($result->asset->path())->toBe('bynder/stand-in-x9.jpg')
         ->and(File::get(bimRoot().'/disk/bynder/stand-in-x9.jpg'))->toBe(bimImage());
+});
+
+it('saves nothing, and removes the written file, when a listener stops the save', function (): void {
+    // Let the upload write the file, then stop the save
+    bimFakeBynder();
+    Event::listen(AssetSaving::class, static fn (): bool => false);
+
+    // Expect the error, and nothing left anywhere
+    expect(bimThrown()?->getMessage())->toBe("Saving the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 was stopped by a listener on Statamic's asset events. Nothing was saved.")
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('allows the download five minutes', function (): void {
+    // Record the options the file's request is sent with
+    $timeouts = [];
+    $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/media.json'), true, flags: JSON_THROW_ON_ERROR);
+    Http::fake(static function (Request $request, array $options) use (&$timeouts, $decoded) {
+        if (str_contains($request->url(), '/download/')) {
+            return Http::response(['s3_file' => 'https://files.example.test/o/campus.jpg']);
+        }
+
+        if (str_contains($request->url(), '/api/v4/media/')) {
+            return Http::response(is_array($decoded) ? $decoded : []);
+        }
+
+        $timeouts[] = $options['timeout'] ?? null;
+
+        return Http::response(bimImage());
+    });
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the file's request alone to allow five minutes
+    expect($timeouts)->toBe([300]);
+});
+
+it('logs why the file could not be reached, without its URL', function (): void {
+    // Record every log line, and fail the connection to the file
+    $lines = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$lines): void {
+        $lines[] = [$event->level, $event->message, $event->context];
+    });
+    bimFakeBynder(file: static fn (): never => throw new ConnectionException('cURL error 28: Operation timed out for https://files.example.test/originals/Campus%20aerial.JPG?signature=abc'));
+
+    // Import
+    bimThrown();
+
+    // Expect the cause, with the host and without the signed URL
+    expect($lines)->toBe([[
+        'warning',
+        'The file of a Bynder asset could not be downloaded.',
+        ['bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001', 'host' => 'files.example.test', 'error' => 'cURL error 28: Operation timed out for [url]'],
+    ]]);
+});
+
+it('waits for another import into the container, and gives up when it does not finish', function (): void {
+    // Hold the container's lock as an import of another id would
+    bimFakeBynder();
+    $lock = Cache::lock('aether-bynder.import-container.'.hash('sha256', 'bynder'), 600);
+    $lock->get();
+
+    // Import without waiting
+    $thrown = bimThrown(importer: bimImporter(0));
+    $lock->release();
+
+    // Expect the error, nothing saved, the download removed, and the next import unaffected
+    expect($thrown?->getMessage())->toBe('Another import of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is still running. Try again shortly.')
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([])
+        ->and(bimImporter(0)->import('A1B2C3D4-0000-4000-8000-000000000001')->created)->toBeTrue();
+});
+
+it("applies the container's source preset, as a Control Panel upload does", function (): void {
+    // Shrink images saved to the container to 2 pixels wide
+    config()->set('statamic.assets.image_manipulation.presets', ['small' => ['w' => 2, 'h' => 2, 'fit' => 'crop']]);
+    $container = bimContainer();
+    $container->sourcePreset('small');
+    $container->save();
+
+    // Serve a 4x4 image
+    $image = imagecreatetruecolor(4, 4);
+    ob_start();
+    imagejpeg($image);
+    $bytes = (string) ob_get_clean();
+    bimFakeBynder(file: Http::response($bytes));
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the saved image resized
+    $size = getimagesize(bimRoot().'/disk/bynder/campus-aerial.jpg');
+    expect($size === false ? null : [$size[0], $size[1]])->toBe([2, 2]);
 });
