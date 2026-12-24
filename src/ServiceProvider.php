@@ -57,9 +57,9 @@ class ServiceProvider extends AddonServiceProvider
     {
         // Register the utility when Statamic boots its utilities
         Utility::extend(function (): void {
-            // Name, describe and render the utility, one call each, since the fluent setters return mixed
+            // Describe and render the utility, one call each, since the fluent setters return mixed.
+            // Statamic titles it `Bynder` from its handle, so no title is set.
             $utility = Utility::register('bynder');
-            $utility->title('Bynder');
             $utility->icon('assets');
             $utility->description(__('Whether the Bynder connection is configured, and which of its environment variables are set.'));
             $utility->view('aether-bynder::utility', function (): array {
