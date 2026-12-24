@@ -1,12 +1,15 @@
 {
-    "name": "uams-web/statamic-addon-template",
-    "description": "Starting point for UAMS Statamic add-ons. Replace this description when you start an add-on from it.",
+    "name": "uams-web/aether-bynder",
+    "description": "Browse a Bynder asset library from the Statamic Control Panel and bring its assets, metadata and credits into Statamic.",
     "keywords": [
         "statamic",
-        "statamic-addon"
+        "statamic-addon",
+        "bynder",
+        "assets",
+        "dam"
     ],
     "type": "statamic-addon",
-    "homepage": "https://github.com/UAMS-Web/statamic-addon-template",
+    "homepage": "https://github.com/UAMS-Web/aether-bynder",
     "authors": [
         {
             "name": "UAMS Web Services"
@@ -17,27 +20,27 @@
         }
     ],
     "support": {
-        "issues": "https://github.com/UAMS-Web/statamic-addon-template/issues",
-        "source": "https://github.com/UAMS-Web/statamic-addon-template"
+        "issues": "https://github.com/UAMS-Web/aether-bynder/issues",
+        "source": "https://github.com/UAMS-Web/aether-bynder"
     },
     "autoload": {
         "psr-4": {
-            "UAMSWeb\\AddonTemplate\\": "src/"
+            "UAMSWeb\\Aether\\Bynder\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "UAMSWeb\\AddonTemplate\\Tests\\": "tests/"
+            "UAMSWeb\\Aether\\Bynder\\Tests\\": "tests/"
         }
     },
     "extra": {
         "statamic": {
-            "name": "Statamic Addon Template",
-            "description": "Replace this description when you start an add-on from the template."
+            "name": "Aether Bynder",
+            "description": "Browse a Bynder asset library from the Control Panel and bring its assets, metadata and credits into Statamic."
         },
         "laravel": {
             "providers": [
-                "UAMSWeb\\AddonTemplate\\ServiceProvider"
+                "UAMSWeb\\Aether\\Bynder\\ServiceProvider"
             ]
         },
         "composer-exit-on-patch-failure": true

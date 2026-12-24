@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace UAMSWeb\AddonTemplate\Tests\Fixtures;
+namespace UAMSWeb\Aether\Bynder\Tests\Fixtures;
 
 /**
  * A class that makes the call `tests/Unit/ArchitectureTest.php` forbids in `src/`.

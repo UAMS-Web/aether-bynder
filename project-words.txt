@@ -10,6 +10,8 @@
 # `phpcs` and `phpversion` are the tool and the PHP function the same ci-reusable.yml names (the phpcs job and
 # its inputs, the coverage steps), and `strtolower` is the PHP function inside the Pest mutator name
 # `UnwrapStrtolower` that the pcov-setup skill quotes (UAMS-Web/uams-claude-skills#839).
+# `bynder` is this repository's own word: the name of the service the add-on integrates, which cannot be
+# reworded (american-english-prose, first category; UAMS-Web/aether-bynder#1).
 absint
 ABSPATH
 acfcdt
@@ -72,6 +74,7 @@ bootable
 bpmore
 browsable
 Browsershot
+bynder
 bypassable
 captionizable
 captionize

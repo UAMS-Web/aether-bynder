@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Statamic\Addons\Manifest;
-use UAMSWeb\AddonTemplate\Tests\TestCase;
+use UAMSWeb\Aether\Bynder\Tests\TestCase;
 
 /**
  * What the Integration suite's base class does to keep parallel workers apart.
