@@ -22,6 +22,8 @@ use Statamic\Rules\AllowedFile;
 use Symfony\Component\Mime\MimeTypes;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\Mapping\FieldMapping;
+use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
 
 /**
@@ -30,7 +32,8 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  *
  * The file is saved through Statamic's asset API (`Asset::upload`), so its
  * metadata is written and the upload events fire, and the asset records the
- * Bynder id as `bynder_id`. A Bynder asset already imported into the
+ * Bynder id as `bynder_id`, with the blueprint fields the container's
+ * mapping names filled from Bynder's metadata (UAMS-Web/aether-bynder#8). A Bynder asset already imported into the
  * container is returned rather than imported again, and one import of an id
  * runs at a time, held apart by a lock in the default cache store. The file downloads to a temporary file first, so a failed
  * download leaves no asset behind.
@@ -67,6 +70,7 @@ final readonly class AssetImporter
      * @param  ImportSource  $source  Describes the file to copy.
      * @param  Configuration  $configuration  The add-on's settings.
      * @param  Http  $http  The HTTP client factory the file downloads through.
+     * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
      * @param  ?string  $temporaryDirectory  Where a download is kept until it is saved; the system's temporary directory when null.
      * @param  int  $lockWait  How long, in seconds, an import waits for another import of the same id.
      */
@@ -74,6 +78,7 @@ final readonly class AssetImporter
         private ImportSource $source,
         private Configuration $configuration,
         private Http $http,
+        private MetadataMapper $mapper,
         private ?string $temporaryDirectory = null,
         private int $lockWait = 30,
     ) {}
@@ -202,6 +207,9 @@ final readonly class AssetImporter
             $path = $this->freePath($container, $bynderId, $source);
             $asset = $container->makeAsset($path);
             $asset->set(self::ID_KEY, $bynderId);
+
+            // Fill the blueprint fields the container's mapping names, before the one save
+            $this->mapper->apply($asset, $source->metadata, FieldMapping::forContainer($container->handle()));
 
             // `upload` returns false, though its docblock says the asset, when an `AssetCreating` listener stops it
             $uploaded = $asset->upload($file);

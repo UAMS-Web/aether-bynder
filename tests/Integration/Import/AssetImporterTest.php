@@ -17,14 +17,17 @@ use Statamic\Events\AssetCreating;
 use Statamic\Events\AssetSaving;
 use Statamic\Events\AssetUploaded;
 use Statamic\Facades\AssetContainer as AssetContainers;
+use Statamic\Facades\Blueprint;
 use Statamic\Facades\Stache;
 use Statamic\Imaging\ImageValidator as StatamicImageValidator;
 use Statamic\Stache\Stores\Store;
+use Symfony\Component\Yaml\Yaml;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
 use UAMSWeb\Aether\Bynder\Import\ImportFailed;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 use UAMSWeb\Aether\Bynder\Import\SourceFile;
+use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
 
 /**
  * The importer copies a Bynder asset's file into the configured container
@@ -254,6 +257,45 @@ it('finds the imported asset again by its Bynder id, with its metadata written',
         ->and($found?->path())->toBe('bynder/campus-aerial.pdf')
         ->and(File::exists(bimRoot().'/disk/bynder/.meta/campus-aerial.pdf.yaml'))->toBeTrue()
         ->and(AssetImporter::existing(bimContainer(), 'another-id'))->toBeNull();
+});
+
+it("fills the blueprint fields the container's mapping names, in the saved metadata", function (): void {
+    // Give the container a blueprint, map the default fields and one metaproperty, and a field the blueprint lacks
+    Blueprint::setDirectories(['default' => bimRoot().'/blueprints']);
+    $blueprint = Blueprint::make('bynder');
+    $blueprint->setNamespace('assets');
+    $blueprint->setContents(['fields' => [
+        ['handle' => 'title', 'field' => ['type' => 'text']],
+        ['handle' => 'caption', 'field' => ['type' => 'textarea']],
+        ['handle' => 'creator', 'field' => ['type' => 'text']],
+        ['handle' => 'keywords', 'field' => ['type' => 'taggable']],
+    ]]);
+    $blueprint->save();
+
+    config()->set('aether-bynder.mapping', ['title' => 'name', 'caption' => 'description']);
+    config()->set('aether-bynder.container_mappings', ['bynder' => [
+        'creator' => 'property:photographer',
+        'keywords' => 'tags',
+        'department' => 'property:department',
+    ]]);
+
+    // Import
+    bimFakeBynder();
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the mapped fields, and the record of them, in the metadata written to disk
+    $meta = Yaml::parse(File::get(bimRoot().'/disk/bynder/.meta/campus-aerial.pdf.yaml'));
+    $expected = [
+        'title' => 'Campus aerial',
+        'caption' => 'The campus from the north.',
+        'creator' => 'Jane Example',
+        'keywords' => ['campus', 'aerial'],
+    ];
+    expect(is_array($meta) ? $meta['data'] ?? null : null)->toBe([
+        AssetImporter::ID_KEY => 'A1B2C3D4-0000-4000-8000-000000000001',
+        ...$expected,
+        MetadataMapper::MAPPED_KEY => $expected,
+    ]);
 });
 
 it('returns the asset already imported rather than importing it again', function (): void {

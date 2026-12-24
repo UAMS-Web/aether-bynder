@@ -89,7 +89,7 @@ it('reads every setting from its environment variable with no default', function
 
     // Expect the entries to be exactly the settings and their variables
     expect(array_combine($matches[1], $matches[2]))->toBe(Configuration::VARIABLES)
-        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe([...array_keys(Configuration::VARIABLES), 'grant', 'retries', 'backoff_ms']);
+        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe([...array_keys(Configuration::VARIABLES), 'grant', 'retries', 'backoff_ms', 'mapping', 'container_mappings']);
 });
 
 it('reads the retry settings from their environment variables with numeric defaults', function (): void {
