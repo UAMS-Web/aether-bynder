@@ -24,7 +24,7 @@ function answer(items, page = 1, total = null, limit = 2) {
 }
 
 // Mount the browser with a fake `$axios.get` that answers each call in turn
-function mountBrowser(answers, props = {}) {
+function mountBrowser(answers, props = {}, options = {}) {
     const get = vi.fn();
     for (const reply of answers) {
         if (reply instanceof Error) {
@@ -37,6 +37,7 @@ function mountBrowser(answers, props = {}) {
     const wrapper = mount(BynderBrowser, {
         props: { open: true, searchUrl: URL, types: ['image', 'video'], ...props },
         global: { config: { globalProperties: { __: translate, $axios: { get } } } },
+        ...options,
     });
 
     return { wrapper, get };
@@ -184,19 +185,56 @@ describe('BynderBrowser', () => {
         expect(empty.wrapper.find('[data-page]').text()).toBe('Page 1 of 1');
     });
 
-    it('shows a loading state and disables paging while a search runs', async () => {
+    it('shows a loading state, and ignores paging while a page loads without disabling the pager', async () => {
         let resolve;
-        const { wrapper } = mountBrowser([new Promise((done) => { resolve = done; })]);
-        await wrapper.vm.$nextTick();
+        const { wrapper, get } = mountBrowser([answer([asset('A1'), asset('A2')], 1, 6), new Promise((done) => { resolve = done; })]);
+        await flushPromises();
 
+        await control(wrapper, 'data-action', 'next').trigger('click');
+        await wrapper.vm.$nextTick();
         expect(wrapper.find('[data-state="loading"]').attributes('role')).toBe('status');
         expect(wrapper.find('[data-state="loading"]').text()).toBe('Loading assets…');
-        expect(JSON.parse(control(wrapper, 'data-action', 'previous').attributes('data-props')).disabled).toBe(true);
+        expect(JSON.parse(control(wrapper, 'data-action', 'next').attributes('data-props')).disabled).toBe(false);
 
-        resolve(answer([asset('A1'), asset('A2')], 1, 4));
+        await control(wrapper, 'data-action', 'next').trigger('click');
+        expect(get).toHaveBeenCalledTimes(2);
+
+        resolve(answer([asset('A3'), asset('A4')], 2, 6));
         await flushPromises();
         expect(wrapper.find('[data-state="loading"]').exists()).toBe(false);
-        expect(JSON.parse(control(wrapper, 'data-action', 'next').attributes('data-props')).disabled).toBe(false);
+        expect(wrapper.find('[data-page]').text()).toBe('Page 2 of 3');
+    });
+
+    it('moves focus to the other pager button when the one pressed reaches its end', async () => {
+        const { wrapper } = mountBrowser(
+            [answer([asset('A1'), asset('A2')], 1, 6), answer([asset('A3'), asset('A4')], 2, 6), answer([asset('A5'), asset('A6')], 3, 6), answer([asset('A3'), asset('A4')], 2, 6), answer([asset('A1'), asset('A2')], 1, 6)],
+            {},
+            { attachTo: document.body },
+        );
+        await flushPromises();
+        const next = control(wrapper, 'data-action', 'next');
+        const previous = control(wrapper, 'data-action', 'previous');
+
+        // Short of the end, focus stays on the button pressed
+        next.element.focus();
+        await next.trigger('click');
+        await flushPromises();
+        expect(document.activeElement).toBe(next.element);
+
+        // At the last page, focus moves to Previous
+        await next.trigger('click');
+        await flushPromises();
+        expect(document.activeElement).toBe(previous.element);
+
+        // Back at the first page, focus moves to Next
+        await previous.trigger('click');
+        await flushPromises();
+        expect(document.activeElement).toBe(previous.element);
+        await previous.trigger('click');
+        await flushPromises();
+        expect(document.activeElement).toBe(next.element);
+
+        wrapper.unmount();
     });
 
     it('shows an empty state when nothing matches', async () => {

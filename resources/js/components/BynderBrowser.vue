@@ -1,5 +1,5 @@
 <script setup>
-import { computed, getCurrentInstance, ref, watch } from 'vue';
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue';
 import { Button, Input, Stack } from '@statamic/cms/ui';
 
 /**
@@ -10,6 +10,9 @@ import { Button, Input, Stack } from '@statamic/cms/ui';
  * The search runs when the stack opens, when the search form is submitted and when a type is
  * ticked. Paging reuses the filters of the last search, so text typed and not yet searched does
  * not change the next page.
+ *
+ * The pager buttons are disabled only at the ends of the results, never while a page loads, since
+ * a button disabled under focus drops the focus out of the stack.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -39,6 +42,10 @@ const total = ref(null);
 const loading = ref(false);
 const error = ref(null);
 const selection = ref([]);
+
+// The pager buttons, to keep focus in the pager when one reaches its end
+const previousButton = ref(null);
+const nextButton = ref(null);
 
 // The number of the last page, when Bynder sent a total
 const lastPage = computed(() => (total.value === null || limit.value === 0 ? null : Math.max(1, Math.ceil(total.value / limit.value))));
@@ -76,6 +83,21 @@ async function load(target) {
         if (request === latest) {
             loading.value = false;
         }
+    }
+}
+
+// Turn the page; a press while a page loads does nothing. When the button pressed reaches its end
+// and disables, focus moves to the other one so it is not lost.
+async function turn(step) {
+    if (loading.value) {
+        return;
+    }
+
+    await load(page.value + step);
+    await nextTick();
+    const atEnd = step > 0 ? !hasNext.value : page.value <= 1;
+    if (atEnd) {
+        (step > 0 ? previousButton : nextButton).value?.$el?.focus();
     }
 }
 
@@ -183,9 +205,9 @@ watch(
             </ul>
 
             <nav class="aether-bynder-browser__pages" :aria-label="__('Pages')">
-                <Button :disabled="loading || page <= 1" data-action="previous" @click="load(page - 1)">{{ __('Previous page') }}</Button>
+                <Button ref="previousButton" :disabled="page <= 1" data-action="previous" @click="turn(-1)">{{ __('Previous page') }}</Button>
                 <span data-page>{{ lastPage === null ? __('Page :page', { page }) : __('Page :page of :last', { page, last: lastPage }) }}</span>
-                <Button :disabled="loading || !hasNext" data-action="next" @click="load(page + 1)">{{ __('Next page') }}</Button>
+                <Button ref="nextButton" :disabled="!hasNext" data-action="next" @click="turn(1)">{{ __('Next page') }}</Button>
             </nav>
 
             <div class="aether-bynder-browser__actions">
