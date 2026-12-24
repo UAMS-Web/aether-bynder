@@ -6,7 +6,8 @@ namespace UAMSWeb\Aether\Bynder\Api\Exceptions;
 
 /**
  * Bynder kept answering with a transient server error, or could not be
- * reached, after every retry the configuration allows.
+ * reached, after every retry the configuration allows, or asked for a wait
+ * longer than the request may wait.
  */
 final class ServerUnavailable extends BynderRequestFailed
 {
@@ -24,5 +25,19 @@ final class ServerUnavailable extends BynderRequestFailed
         $last = $status === null ? 'no connection' : "HTTP {$status}";
 
         return new self("Bynder was unavailable for {$path} after {$retries} retries (last: {$last}).", $status ?? 0);
+    }
+
+    /**
+     * Build the exception when Bynder asks for a wait longer than the limit.
+     *
+     * @param  string  $path  The API path requested.
+     * @param  int  $seconds  The wait Bynder asked for in `Retry-After`.
+     * @param  int  $limit  The longest wait allowed, in seconds.
+     * @param  int  $status  The HTTP status of the answer.
+     * @return self The exception.
+     */
+    public static function waitTooLong(string $path, int $seconds, int $limit, int $status): self
+    {
+        return new self("Bynder was unavailable for {$path} (HTTP {$status}) and asked for a wait of {$seconds} seconds, longer than the {$limit} seconds a web request waits.", $status);
     }
 }
