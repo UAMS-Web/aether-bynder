@@ -281,6 +281,32 @@ it('keeps a field an editor cleared after it was written', function (mixed $empt
     'an empty list' => [[]],
 ]);
 
+it('goes on to the next field after one it skips', function (array $metadata, array $mapping): void {
+    // Map a field that is skipped, then one that is written
+    $asset = mapAsset(['caption' => 'Typed by an editor']);
+    $written = new MetadataMapper()->apply($asset, [...$metadata, 'name' => ['Campus aerial']], [...$mapping, 'title' => 'name']);
+
+    // Expect the later field written
+    expect($written)->toBe(['title'])
+        ->and($asset->get('title'))->toBe('Campus aerial');
+})->with([
+    'a field the blueprint lacks' => [[], ['creator' => 'name']],
+    'a field an editor filled' => [['description' => ['New']], ['caption' => 'description']],
+    'an option field with no match' => [['property:department' => ['Finance']], ['department' => 'property:department']],
+]);
+
+it('treats a field its record names as written, whatever the record holds', function (): void {
+    // An empty title whose record entry holds nothing
+    $asset = mapAsset(['title' => null, MetadataMapper::MAPPED_KEY => ['title' => null]]);
+
+    // Apply the mapping again
+    $written = new MetadataMapper()->apply($asset, ['name' => ['Campus aerial']], ['title' => 'name']);
+
+    // Expect the title kept empty
+    expect($written)->toBe([])
+        ->and($asset->get('title'))->toBeNull();
+});
+
 it('joins the values for a markdown field', function (): void {
     // Map two values onto markdown
     $asset = mapAsset();
@@ -385,6 +411,9 @@ it('reads options from each shape Statamic stores', function (mixed $options, st
     'a pair with no value, by key' => [[['key' => 'comms']], 'comms', 'comms'],
     'a number key' => [[10 => 'Ten'], 'ten', '10'],
     'a pair with no key' => [[['value' => 'Communications']], 'Communications', null],
+    'a number label' => [['five' => 5], '5', 'five'],
+    'a number key with a label that is not text, by key' => [[10 => ['Ten']], '10', '10'],
+    'a number key with a label that is not text, no match' => [[10 => ['Ten']], 'nine', null],
     'a list holding a pair and text' => [[['key' => 'comms', 'value' => 'Communications'], 'marketing'], 'marketing', null],
     'a label that is not text' => [['comms' => ['Communications']], 'comms', 'comms'],
     'no options' => [null, 'comms', null],

@@ -69,6 +69,7 @@ it('says so when the portal has no metaproperties', function (): void {
     // Expect the message
     bmlCommand()
         ->expectsOutputToContain('The portal has no metaproperties.')
+        ->doesntExpectOutputToContain('Source')
         ->assertSuccessful();
 });
 

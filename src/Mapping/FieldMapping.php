@@ -74,7 +74,7 @@ final class FieldMapping
      */
     private static function isSource(string $source): bool
     {
-        return in_array($source, BynderMetadata::FIELDS, true)
+        return in_array($source, ['name', 'description', 'copyright', 'tags'], true)
             || (str_starts_with($source, BynderMetadata::PROPERTY_PREFIX) && strlen($source) > strlen(BynderMetadata::PROPERTY_PREFIX));
     }
 }
