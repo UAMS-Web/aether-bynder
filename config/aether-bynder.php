@@ -39,6 +39,15 @@ return [
     // Optional: the connection is configured without it.
     'container' => env('BYNDER_CONTAINER'),
 
+    // The folder in that container an imported asset is saved in, such as
+    // `bynder`. Optional: without it, assets are saved at the container's root.
+    'folder' => env('BYNDER_FOLDER'),
+
+    // The Bynder derivative to import in place of the original file, named as
+    // Bynder names its thumbnails, such as `webimage`. Optional: without it,
+    // the original file is imported.
+    'derivative' => env('BYNDER_DERIVATIVE'),
+
     // How the OAuth client signs in when no permanent token is set:
     // `client_credentials` (the default) or `authorization_code`, for a portal
     // that allows only the authorization-code grant. With
