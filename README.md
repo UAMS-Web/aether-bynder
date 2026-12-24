@@ -23,7 +23,7 @@ php artisan vendor:publish --tag=aether-bynder-config
 
 ## Configuration
 
-Every setting is read from an environment variable, and none has a default: the portal address and the credentials belong in the host's `.env`, never in a repository. The add-on boots with none of them set.
+Every setting is read from an environment variable. The portal address and the credentials have no default: they belong in the host's `.env`, never in a repository. The add-on boots with none of them set.
 
 | Setting | Environment variable | What it holds |
 | --- | --- | --- |
@@ -32,6 +32,8 @@ Every setting is read from an environment variable, and none has a default: the 
 | `client_secret` | `BYNDER_CLIENT_SECRET` | The OAuth 2.0 client secret. Required unless `BYNDER_PERMANENT_TOKEN` is set. |
 | `permanent_token` | `BYNDER_PERMANENT_TOKEN` | A permanent token, used in place of the client id and secret. Optional. |
 | `container` | `BYNDER_CONTAINER` | The handle of the Statamic asset container the add-on uses by default. Optional. |
+| `retries` | `BYNDER_RETRIES` | How many times a request is retried after a rate-limit (HTTP 429), a transient server error (HTTP 500, 502, 503 or 504) or a failed connection. Default `3`. |
+| `backoff_ms` | `BYNDER_BACKOFF_MS` | The first wait before a retry, in milliseconds; it doubles on each further retry, and a `Retry-After` header from Bynder takes its place. Default `1000`. |
 
 The connection is configured once `BYNDER_DOMAIN` is set together with either `BYNDER_PERMANENT_TOKEN` or both `BYNDER_CLIENT_ID` and `BYNDER_CLIENT_SECRET`. The **Bynder** utility in the Control Panel (Utilities, then Bynder) reports whether it is, and lists each variable as set or not set without showing any value. Statamic grants the utility through the `access bynder utility` permission.
 

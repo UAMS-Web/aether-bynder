@@ -12,6 +12,10 @@
 # `UnwrapStrtolower` that the pcov-setup skill quotes (UAMS-Web/uams-claude-skills#839).
 # `bynder` is this repository's own word: the name of the service the add-on integrates, which cannot be
 # reworded (american-english-prose, first category; UAMS-Web/aether-bynder#1).
+# `metaproperty` and `metaproperties` are Bynder's name for its custom asset fields, which its API paths
+# (`api/v4/metaproperties/`) and fields carry, and `thul`, `webimage` and `limitedrights` are field names in
+# Bynder's media answers (`thumbnails.thul`, `thumbnails.webimage`, `property_limitedrights`); all are names
+# that cannot be reworded (american-english-prose, first category; UAMS-Web/aether-bynder#5).
 absint
 ABSPATH
 acfcdt
@@ -302,6 +306,7 @@ lexbor
 LGBTQ
 libphonenumber
 likert
+limitedrights
 livewhale
 Livewire
 lockfiles
@@ -325,6 +330,8 @@ mbstring
 medicalfacility
 metacharacter
 metacharacters
+metaproperties
+metaproperty
 metas
 methresearch
 microdata
@@ -579,6 +586,7 @@ testkit
 Texstyle
 textureize
 throughs
+thul
 thumburl
 tidio
 timjossund
@@ -669,6 +677,7 @@ waveable
 wayfinding
 wcag
 webauthn
+webimage
 webonyx
 webp
 wistia

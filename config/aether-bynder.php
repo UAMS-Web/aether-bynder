@@ -14,8 +14,9 @@ declare(strict_types=1);
 |
 |     php artisan vendor:publish --tag=aether-bynder-config
 |
-| Every setting is read from an environment variable, and every default is
-| null: the portal address and the credentials never live in a repository.
+| Every setting is read from an environment variable. The portal address and
+| the credentials default to null, so they never live in a repository; the
+| two retry settings default to numbers.
 | The add-on boots with none of them set; the Bynder utility in the Control
 | Panel then reports the connection as not configured.
 |
@@ -37,5 +38,14 @@ return [
     // The handle of the Statamic asset container the add-on uses by default.
     // Optional: the connection is configured without it.
     'container' => env('BYNDER_CONTAINER'),
+
+    // How many times a request is retried after a rate-limit (HTTP 429) or a
+    // transient server answer (HTTP 500, 502, 503 or 504, or no connection)
+    // before the client gives up. A whole number, 0 or more.
+    'retries' => env('BYNDER_RETRIES', 3),
+
+    // The first wait before a retry, in milliseconds. It doubles on each
+    // further retry; a `Retry-After` header from Bynder takes its place.
+    'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),
 
 ];

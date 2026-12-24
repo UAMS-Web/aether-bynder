@@ -40,7 +40,7 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Bind the settings, read afresh from config on each resolve so a changed
-     * config is seen.
+     * config is seen. The container builds `Api\Client` on them unaided.
      */
     #[\Override]
     public function register(): void

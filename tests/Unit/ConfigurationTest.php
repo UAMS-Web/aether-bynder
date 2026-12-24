@@ -87,5 +87,70 @@ it('reads every setting from its environment variable with no default', function
 
     // Expect the entries to be exactly the settings and their variables
     expect(array_combine($matches[1], $matches[2]))->toBe(Configuration::VARIABLES)
-        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe(array_keys(Configuration::VARIABLES));
+        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe([...array_keys(Configuration::VARIABLES), 'retries', 'backoff_ms']);
 });
+
+it('reads the retry settings from their environment variables with numeric defaults', function (): void {
+    // Read the config file's source
+    $source = (string) file_get_contents(__DIR__.'/../../config/aether-bynder.php');
+
+    // Expect each retry setting from its variable, defaulting to the number the client falls back to
+    expect($source)->toContain("'retries' => env('BYNDER_RETRIES', 3),")
+        ->toContain("'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),");
+});
+
+it('gives a setting trimmed, or null when it is not set', function (mixed $value, ?string $expected): void {
+    // Expect the trimmed value
+    expect(new Configuration(['client_id' => $value])->value('client_id'))->toBe($expected);
+})->with([
+    'padded' => ['  id  ', 'id'],
+    'blank' => ['   ', null],
+    'absent' => [null, null],
+    'not a string' => [7, null],
+]);
+
+it('tells a permanent token from the OAuth client', function (array $settings, bool $permanent): void {
+    // Expect the permanent token only when one is set
+    expect(new Configuration($settings)->usesPermanentToken())->toBe($permanent);
+})->with([
+    'a token' => [['permanent_token' => 'token'], true],
+    'a blank token' => [['permanent_token' => ' ', 'client_id' => 'id'], false],
+    'no token' => [['client_id' => 'id'], false],
+]);
+
+it('builds the HTTPS base URL from the domain', function (string $domain, string $url): void {
+    // Expect a scheme and trailing slashes dropped and HTTPS used
+    expect(new Configuration(['domain' => $domain])->baseUrl())->toBe($url);
+})->with([
+    'a host' => ['portal.example.test', 'https://portal.example.test'],
+    'padded' => ['  portal.example.test  ', 'https://portal.example.test'],
+    'with HTTPS' => ['https://portal.example.test/', 'https://portal.example.test'],
+    'with HTTP in capitals' => ['HTTP://portal.example.test//', 'https://portal.example.test'],
+    'a scheme in the middle is kept' => ['portal.example.test/https://x', 'https://portal.example.test/https://x'],
+]);
+
+it('builds a bare scheme when no domain is set', function (): void {
+    // Expect nothing after the scheme
+    expect(new Configuration([])->baseUrl())->toBe('https://');
+});
+
+it('reads the retry count and the backoff as whole numbers, else their defaults', function (mixed $value, int $retries, int $backoff): void {
+    // Give both settings the same value
+    $configuration = new Configuration(['retries' => $value, 'backoff_ms' => $value]);
+
+    // Expect the number, or each setting's default
+    expect($configuration->retries())->toBe($retries)
+        ->and($configuration->backoffMs())->toBe($backoff);
+})->with([
+    'an integer' => [5, 5, 5],
+    'zero' => [0, 0, 0],
+    'digits' => ['7', 7, 7],
+    'padded digits' => [' 8 ', 8, 8],
+    'negative' => [-1, 3, 1000],
+    'negative digits' => ['-2', 3, 1000],
+    'a fraction' => ['1.5', 3, 1000],
+    'words' => ['three', 3, 1000],
+    'digits and words' => ['4 tries', 3, 1000],
+    'absent' => [null, 3, 1000],
+    'a float' => [2.0, 3, 1000],
+]);
