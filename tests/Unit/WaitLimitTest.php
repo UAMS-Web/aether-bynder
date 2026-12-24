@@ -21,19 +21,18 @@ it('limits a web request to 30 seconds and leaves a console run unlimited', func
         ->and($console->seconds)->toBeNull();
 });
 
-it('is exceeded only by a wait longer than the limit', function (int $milliseconds, bool $exceeded, int $capped): void {
-    // Measure the wait against the web request's limit
+it('cuts a wait longer than the limit to the limit', function (int $milliseconds, int $capped): void {
+    // Cut the wait to the web request's limit
     $limit = WaitLimit::webRequest();
 
-    // Expect the limit itself to be allowed and a millisecond more to be not
-    expect($limit->exceededBy($milliseconds))->toBe($exceeded)
-        ->and($limit->cap($milliseconds))->toBe($capped);
+    // Expect the limit itself kept and a millisecond more cut
+    expect($limit->cap($milliseconds))->toBe($capped);
 })->with([
-    'no wait' => [0, false, 0],
-    'under the limit' => [29_999, false, 29_999],
-    'exactly the limit' => [30_000, false, 30_000],
-    'a millisecond over' => [30_001, true, 30_000],
-    "Bynder's five-minute pause" => [300_000, true, 30_000],
+    'no wait' => [0, 0],
+    'under the limit' => [29_999, 29_999],
+    'exactly the limit' => [30_000, 30_000],
+    'a millisecond over' => [30_001, 30_000],
+    "Bynder's five-minute pause" => [300_000, 30_000],
 ]);
 
 it('never limits a wait when there is no limit', function (): void {
@@ -42,6 +41,5 @@ it('never limits a wait when there is no limit', function (): void {
 
     // Expect it allowed and unchanged
     expect($limit->seconds)->toBeNull()
-        ->and($limit->exceededBy(300_000))->toBeFalse()
         ->and($limit->cap(300_000))->toBe(300_000);
 });

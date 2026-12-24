@@ -260,7 +260,7 @@ final readonly class Client
                 }
 
                 $attempt++;
-                $this->pause($path, $status, $response->header('Retry-After'), $attempt, $retries);
+                $this->pause($path, $status, $this->askedWait($path, $status, $response->header('Retry-After')), $attempt, $retries);
 
                 continue;
             }
@@ -289,38 +289,50 @@ final readonly class Client
     }
 
     /**
-     * Wait before a retry, and log the retry without any header or query.
+     * The wait Bynder asks for in `Retry-After`, in milliseconds.
      *
      * @param  string  $path  The API path.
-     * @param  ?int  $status  The HTTP status that is retried, or null for a failed connection.
-     * @param  ?string  $retryAfter  Bynder's `Retry-After` header, or null after a failed connection.
-     * @param  int  $attempt  The retry about to be made, from 1.
-     * @param  int  $retries  How many retries are allowed.
+     * @param  int  $status  The HTTP status that is retried.
+     * @param  ?string  $retryAfter  Bynder's `Retry-After` header.
+     * @return ?int The wait, or null when the header is not a whole number of seconds.
      *
      * @throws RateLimited When a rate-limit asks for a wait longer than the limit.
      * @throws ServerUnavailable When a transient answer asks for a wait longer than the limit.
      */
-    private function pause(string $path, ?int $status, ?string $retryAfter, int $attempt, int $retries): void
+    private function askedWait(string $path, int $status, ?string $retryAfter): ?int
     {
-        // Wait as many seconds as Bynder asks, else double the configured wait on each retry, cut to the limit
+        // Read whole seconds, kept small enough to count in milliseconds however long Bynder asks
         $seconds = filter_var($retryAfter, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-        if (is_int($seconds)) {
-            // Keep the wait in milliseconds an integer however long Bynder asks
-            $seconds = min($seconds, intdiv(PHP_INT_MAX, 1000));
+        if (! is_int($seconds)) {
+            return null;
         }
 
-        $milliseconds = is_int($seconds)
-            ? $seconds * 1000
-            : $this->waitLimit->cap($this->configuration->backoffMs() * 2 ** ($attempt - 1));
+        $seconds = min($seconds, intdiv(PHP_INT_MAX, 1000));
 
         // Give up at once rather than retry sooner than Bynder asked
-        if (is_int($seconds) && $this->waitLimit->exceededBy($milliseconds)) {
-            $limit = (int) $this->waitLimit->seconds;
-
+        $limit = $this->waitLimit->seconds;
+        if ($limit !== null && $seconds > $limit) {
             throw $status === 429
                 ? RateLimited::waitTooLong($path, $seconds, $limit)
-                : ServerUnavailable::waitTooLong($path, $seconds, $limit, (int) $status);
+                : ServerUnavailable::waitTooLong($path, $seconds, $limit, $status);
         }
+
+        return $seconds * 1000;
+    }
+
+    /**
+     * Wait before a retry, and log the retry without any header or query.
+     *
+     * @param  string  $path  The API path.
+     * @param  ?int  $status  The HTTP status that is retried, or null for a failed connection.
+     * @param  ?int  $asked  The wait Bynder asked for, in milliseconds, or null for none.
+     * @param  int  $attempt  The retry about to be made, from 1.
+     * @param  int  $retries  How many retries are allowed.
+     */
+    private function pause(string $path, ?int $status, ?int $asked, int $attempt, int $retries): void
+    {
+        // Wait as long as Bynder asked, else double the configured wait on each retry, cut to the limit
+        $milliseconds = $asked ?? $this->waitLimit->cap($this->configuration->backoffMs() * 2 ** ($attempt - 1));
 
         // Name the path, the answer and the wait, and nothing that identifies the credentials
         $answer = $status === null ? 'no connection' : "HTTP {$status}";

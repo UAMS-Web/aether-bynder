@@ -56,17 +56,6 @@ final readonly class WaitLimit
     }
 
     /**
-     * Whether a wait is longer than the limit allows.
-     *
-     * @param  int  $milliseconds  The wait.
-     * @return bool True when there is a limit and the wait is longer.
-     */
-    public function exceededBy(int $milliseconds): bool
-    {
-        return $this->seconds !== null && $milliseconds > $this->seconds * 1000;
-    }
-
-    /**
      * A wait cut down to the limit.
      *
      * @param  int  $milliseconds  The wait.

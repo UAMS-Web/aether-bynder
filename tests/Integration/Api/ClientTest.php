@@ -744,6 +744,20 @@ it('gives up at once on a Retry-After too large to count in milliseconds', funct
     Sleep::assertNeverSlept();
 });
 
+it('waits the longest countable wait in a console run when Bynder asks for more', function (): void {
+    // Ask for more seconds than fit in milliseconds, with the binding a console run gets
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => '10000000000000000'])->push(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    app(Client::class)->media('A1B2');
+
+    // Expect one wait of the most whole seconds that still count in milliseconds
+    Sleep::assertSequence([Sleep::for(intdiv(PHP_INT_MAX, 1000) * 1000)->milliseconds()]);
+});
+
 it('waits as long as Bynder asks in a console or queued run', function (): void {
     // Ask for Bynder's five-minute pause, with the binding a console run gets
     Http::fake([
