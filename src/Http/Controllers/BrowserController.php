@@ -141,12 +141,23 @@ final class BrowserController extends CpController
      */
     private static function failure(MissingConfiguration|BynderRequestFailed $exception): string
     {
-        return match (true) {
-            $exception instanceof MissingConfiguration => __('Bynder is not set up yet. Ask an administrator to check the Bynder utility.'),
-            $exception instanceof AuthenticationFailed => __("Bynder did not accept the add-on's sign-in. Ask an administrator to check the Bynder utility."),
-            $exception instanceof RateLimited => __('Bynder is handling too many requests. Try again in a few minutes.'),
-            $exception instanceof ServerUnavailable => __('Bynder could not be reached. Try again shortly.'),
-            default => __('Bynder could not be searched. Try again, or ask an administrator to check the logs.'),
-        };
+        // Name the failure by its kind; one test per kind pins each message
+        if ($exception instanceof MissingConfiguration) {
+            return __('Bynder is not set up yet. Ask an administrator to check the Bynder utility.');
+        }
+
+        if ($exception instanceof AuthenticationFailed) {
+            return __("Bynder did not accept the add-on's sign-in. Ask an administrator to check the Bynder utility.");
+        }
+
+        if ($exception instanceof RateLimited) {
+            return __('Bynder is handling too many requests. Try again in a few minutes.');
+        }
+
+        if ($exception instanceof ServerUnavailable) {
+            return __('Bynder could not be reached. Try again shortly.');
+        }
+
+        return __('Bynder could not be searched. Try again, or ask an administrator to check the logs.');
     }
 }
