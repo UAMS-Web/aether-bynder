@@ -35,6 +35,10 @@ Every setting is read from an environment variable, and none has a default: the 
 
 The connection is configured once `BYNDER_DOMAIN` is set together with either `BYNDER_PERMANENT_TOKEN` or both `BYNDER_CLIENT_ID` and `BYNDER_CLIENT_SECRET`. The **Bynder** utility in the Control Panel (Utilities, then Bynder) reports whether it is, and lists each variable as set or not set without showing any value. Statamic grants the utility through the `access bynder utility` permission.
 
+## License
+
+MIT. See [`LICENSE`](LICENSE).
+
 ## Development
 
 - [Development guide](docs/DEVELOPMENT.md): the host application the add-on is exercised in, and the commands to run.
