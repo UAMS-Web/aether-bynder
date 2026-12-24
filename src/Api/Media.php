@@ -27,6 +27,8 @@ final readonly class Media
      * @param  bool  $archived  Whether it is archived.
      * @param  ?string  $dateCreated  When it was created, as Bynder gives it.
      * @param  ?string  $dateModified  When it was last modified, as Bynder gives it.
+     * @param  ?int  $width  Its width in pixels, if Bynder sends one.
+     * @param  ?int  $height  Its height in pixels, if Bynder sends one.
      */
     public function __construct(
         public string $id,
@@ -44,6 +46,8 @@ final readonly class Media
         public bool $archived,
         public ?string $dateCreated,
         public ?string $dateModified,
+        public ?int $width,
+        public ?int $height,
     ) {}
 
     /**
@@ -79,6 +83,8 @@ final readonly class Media
             archived: Read::flag($data, 'archive'),
             dateCreated: Read::string($data, 'dateCreated'),
             dateModified: Read::string($data, 'dateModified'),
+            width: Read::positiveInt($data, 'width'),
+            height: Read::positiveInt($data, 'height'),
         );
     }
 

@@ -80,7 +80,9 @@ it('reports a missing configuration as not configured', function (): void {
     [$html] = bynderUtilityPage();
 
     // Expect the not-configured status and every variable listed as not set
-    expect($html)->toContain('data-status="not-configured"')
+    $browse = cp_route('utilities.bynder.browse');
+    expect($html)->toContain('<a href="'.e(is_string($browse) ? $browse : '').'" data-browse-link>Open the Bynder asset browser</a>')
+        ->toContain('data-status="not-configured"')
         ->not->toContain('data-status="configured"')
         ->and(substr_count($html, 'Not set'))->toBe(count(Configuration::VARIABLES));
 });

@@ -66,4 +66,22 @@ final class Read
 
         return $strings;
     }
+
+    /**
+     * A whole number above zero, such as a width or a height in pixels.
+     *
+     * @param  array<array-key, mixed>  $data  The decoded answer.
+     * @param  string  $key  The field.
+     * @return ?int The number, from an integer or a string of digits; null when absent, zero or not a whole number.
+     */
+    public static function positiveInt(array $data, string $key): ?int
+    {
+        // Accept an integer, or a string of digits
+        $value = $data[$key] ?? null;
+        if (is_string($value) && ctype_digit($value)) {
+            $value = (int) $value;
+        }
+
+        return is_int($value) && $value > 0 ? $value : null;
+    }
 }

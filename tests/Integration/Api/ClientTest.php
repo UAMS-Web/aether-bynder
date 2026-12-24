@@ -159,6 +159,8 @@ function bynderFixtureMedia(): Media
         archived: false,
         dateCreated: '2026-01-02T03:04:05Z',
         dateModified: '2026-02-03T04:05:06Z',
+        width: 4000,
+        height: 3000,
     );
 }
 
@@ -312,6 +314,8 @@ it('names an asset by its id when Bynder sends no name, and reads flags and numb
             'thumbnails' => ['mini' => '', 'thul' => 5, 0 => 'https://portal.example.test/indexed.jpg'],
             'tags' => 'solo',
             'description' => '   ',
+            'width' => 0,
+            'height' => '12px',
         ]),
     ]);
 
@@ -335,8 +339,33 @@ it('names an asset by its id when Bynder sends no name, and reads flags and numb
         archived: false,
         dateCreated: null,
         dateModified: null,
+        width: null,
+        height: null,
     ));
 });
+
+it('keeps a width or height only when it is a whole number above zero', function (mixed $sent, ?int $expected): void {
+    // Answer with an asset whose dimensions are the value under test
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response(['id' => 'A1', 'width' => $sent, 'height' => $sent]),
+    ]);
+
+    // Fetch it
+    $media = app(Client::class)->media('A1');
+
+    // Expect the same strict result for both, since a loose comparison takes 0 for null
+    expect($media->width)->toBe($expected)
+        ->and($media->height)->toBe($expected);
+})->with([
+    'zero' => [0, null],
+    'zero as text' => ['0', null],
+    'one' => [1, 1],
+    'one as text' => ['1', 1],
+    'two' => [2, 2],
+    'negative' => [-1, null],
+    'a fraction' => [1.5, null],
+]);
 
 it('asks for a download URL', function (): void {
     // Answer with the download location

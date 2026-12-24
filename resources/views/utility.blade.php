@@ -26,4 +26,6 @@
             @endforeach
         </tbody>
     </table>
+
+    <p><a href="{{ $browseUrl }}" data-browse-link>{{ __('Open the Bynder asset browser') }}</a></p>
 </div>

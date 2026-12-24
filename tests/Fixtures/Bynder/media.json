@@ -22,5 +22,7 @@
     "archive": 0,
     "dateCreated": "2026-01-02T03:04:05Z",
     "dateModified": "2026-02-03T04:05:06Z",
+    "width": 4000,
+    "height": "3000",
     "extension": ["jpg"]
 }

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\Bynder;
 
+use Illuminate\Routing\Router;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 
 /**
  * Service provider for the add-on.
@@ -51,7 +53,8 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Boot the add-on once Statamic has booted: register the Bynder utility,
-     * which reports whether the connection is configured.
+     * which reports whether the connection is configured, with the asset
+     * browser's test page and search as its routes.
      */
     public function bootAddon(): void
     {
@@ -69,7 +72,14 @@ class ServiceProvider extends AddonServiceProvider
                 return [
                     'configured' => $configuration->isConfigured(),
                     'settings' => $configuration->statuses(),
+                    'browseUrl' => cp_route('utilities.bynder.browse'),
                 ];
+            });
+
+            // Serve the asset browser's test page and search under the utility, behind its permission
+            $utility->routes(function (Router $router): void {
+                $router->get('browse', [BrowserController::class, 'show'])->name('browse');
+                $router->get('media', [BrowserController::class, 'media'])->name('media');
             });
         });
     }
