@@ -75,6 +75,8 @@ it('reports each variable as set or not set and never a value', function (): voi
         ['variable' => 'BYNDER_CLIENT_SECRET', 'set' => true],
         ['variable' => 'BYNDER_PERMANENT_TOKEN', 'set' => false],
         ['variable' => 'BYNDER_CONTAINER', 'set' => false],
+        ['variable' => 'BYNDER_FOLDER', 'set' => false],
+        ['variable' => 'BYNDER_DERIVATIVE', 'set' => false],
     ]);
 });
 
@@ -87,7 +89,7 @@ it('reads every setting from its environment variable with no default', function
 
     // Expect the entries to be exactly the settings and their variables
     expect(array_combine($matches[1], $matches[2]))->toBe(Configuration::VARIABLES)
-        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe([...array_keys(Configuration::VARIABLES), 'retries', 'backoff_ms']);
+        ->and(array_keys((array) (require __DIR__.'/../../config/aether-bynder.php')))->toBe([...array_keys(Configuration::VARIABLES), 'grant', 'retries', 'backoff_ms', 'mapping', 'container_mappings']);
 });
 
 it('reads the retry settings from their environment variables with numeric defaults', function (): void {
@@ -97,6 +99,14 @@ it('reads the retry settings from their environment variables with numeric defau
     // Expect each retry setting from its variable, defaulting to the number the client falls back to
     expect($source)->toContain("'retries' => env('BYNDER_RETRIES', 3),")
         ->toContain("'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),");
+});
+
+it('reads the grant from its environment variable, defaulting to client credentials', function (): void {
+    // Read the config file's source
+    $source = (string) file_get_contents(__DIR__.'/../../config/aether-bynder.php');
+
+    // Expect the grant from its variable, defaulting to the grant used before #23
+    expect($source)->toContain("'grant' => env('BYNDER_GRANT', 'client_credentials'),");
 });
 
 it('gives a setting trimmed, or null when it is not set', function (mixed $value, ?string $expected): void {
