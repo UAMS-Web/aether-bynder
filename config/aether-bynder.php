@@ -45,7 +45,10 @@ return [
     'retries' => env('BYNDER_RETRIES', 3),
 
     // The first wait before a retry, in milliseconds. It doubles on each
-    // further retry; a `Retry-After` header from Bynder takes its place.
+    // further retry; a `Retry-After` header from Bynder takes its place. In a
+    // web request no single wait exceeds 30 seconds: a doubling wait is cut
+    // to it, and a longer `Retry-After` gives up at once. A console or queued
+    // run waits as long as Bynder asks.
     'backoff_ms' => env('BYNDER_BACKOFF_MS', 1000),
 
 ];

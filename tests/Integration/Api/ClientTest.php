@@ -18,6 +18,7 @@ use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
 use UAMSWeb\Aether\Bynder\Api\Media;
 use UAMSWeb\Aether\Bynder\Api\Metaproperty;
 use UAMSWeb\Aether\Bynder\Api\MetapropertyOption;
+use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
 
 /**
@@ -689,6 +690,122 @@ it('waits as long as Bynder asks in Retry-After', function (string $retryAfter, 
 })->with([
     'seven seconds' => ['7', 7000],
     'no wait' => ['0', 0],
+]);
+
+it('waits up to 30 seconds in a web request', function (string $retryAfter, int $milliseconds): void {
+    // Limit the waits as a web request does, and rate-limit once
+    app()->instance(WaitLimit::class, WaitLimit::webRequest());
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => $retryAfter])->push(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    $media = app(Client::class)->media('A1B2');
+
+    // Expect the asset after the full wait Bynder asked for
+    expect($media)->toEqual(bynderFixtureMedia());
+    Sleep::assertSequence([Sleep::for($milliseconds)->milliseconds()]);
+})->with([
+    'seven seconds' => ['7', 7000],
+    'exactly the limit' => ['30', 30_000],
+]);
+
+it('gives up at once in a web request when Bynder asks for a longer wait', function (int $status, string $class, string $message): void {
+    // Limit the waits as a web request does, and ask for 31 seconds
+    app()->instance(WaitLimit::class, WaitLimit::webRequest());
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response([], $status, ['Retry-After' => '31']),
+    ]);
+
+    // Expect the typed error after one request and no wait
+    $thrown = bynderThrown(fn () => app(Client::class)->media('A1B2'));
+    expect($thrown instanceof Throwable ? $thrown::class : null)->toBe($class)
+        ->and($thrown?->getMessage())->toBe($message)
+        ->and($thrown?->getCode())->toBe($status)
+        ->and(bynderRequests('/api/v4/media/'))->toHaveCount(1);
+    Sleep::assertNeverSlept();
+})->with([
+    'a rate-limit' => [429, RateLimited::class, 'Bynder rate-limited the request for api/v4/media/A1B2/ and asked for a wait of 31 seconds, longer than the 30 seconds a web request waits; try again in a few minutes.'],
+    'a transient answer' => [503, ServerUnavailable::class, 'Bynder was unavailable for api/v4/media/A1B2/ (HTTP 503) and asked for a wait of 31 seconds, longer than the 30 seconds a web request waits.'],
+]);
+
+it('gives up at once on a Retry-After too large to count in microseconds', function (): void {
+    // Limit the waits as a web request does, and ask for more seconds than fit in milliseconds
+    app()->instance(WaitLimit::class, WaitLimit::webRequest());
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response([], 429, ['Retry-After' => '10000000000000000']),
+    ]);
+
+    // Expect the rate-limit error, not a type error, and no wait
+    expect(bynderThrown(fn () => app(Client::class)->media('A1B2')))->toBeInstanceOf(RateLimited::class);
+    Sleep::assertNeverSlept();
+});
+
+it('waits the longest wait Sleep can count in a console run when Bynder asks for more', function (): void {
+    // Ask for more seconds than fit in milliseconds, with the binding a console run gets
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => '10000000000000000'])->push(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    app(Client::class)->media('A1B2');
+
+    // Expect one wait of the most whole seconds that still count in microseconds, which PHP 8.5 requires of Sleep
+    Sleep::assertSequence([Sleep::for(intdiv(PHP_INT_MAX, 1_000_000) * 1000)->milliseconds()]);
+});
+
+it('waits as long as Bynder asks in a console or queued run', function (): void {
+    // Ask for Bynder's five-minute pause, with the binding a console run gets
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429, ['Retry-After' => '300'])->push(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    $media = app(Client::class)->media('A1B2');
+
+    // Expect the asset after the full five minutes
+    expect(app()->runningInConsole())->toBeTrue()
+        ->and($media)->toEqual(bynderFixtureMedia());
+    Sleep::assertSequence([Sleep::for(300_000)->milliseconds()]);
+});
+
+it('cuts a doubling wait to the limit in a web request, and not in a console run', function (bool $web, int $first, int $second): void {
+    // Start the doubling at 20 seconds, and rate-limit twice without a Retry-After
+    config()->set('aether-bynder.backoff_ms', 20_000);
+    if ($web) {
+        app()->instance(WaitLimit::class, WaitLimit::webRequest());
+    }
+
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::sequence()->push([], 429)->push([], 429)->push(bynderFixture('media')),
+    ]);
+
+    // Fetch
+    app(Client::class)->media('A1B2');
+
+    // Expect the second wait cut to 30 seconds only in the web request
+    Sleep::assertSequence([Sleep::for($first)->milliseconds(), Sleep::for($second)->milliseconds()]);
+})->with([
+    'a web request' => [true, 20_000, 30_000],
+    'a console run' => [false, 20_000, 40_000],
+]);
+
+it('binds the limit by whether the process is a web request', function (bool $runningInConsole, ?int $seconds): void {
+    // Make the application report the kind of process
+    $property = new ReflectionProperty(app(), 'isRunningInConsole');
+    $property->setValue(app(), $runningInConsole);
+
+    // Expect the bound limit to follow it
+    expect(app(WaitLimit::class)->seconds)->toBe($seconds);
+})->with([
+    'a web request' => [false, 30],
+    'a console or queued run' => [true, null],
 ]);
 
 it('ignores a Retry-After that is not a number of seconds', function (string $retryAfter): void {

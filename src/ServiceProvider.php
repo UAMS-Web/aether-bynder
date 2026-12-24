@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\Bynder;
 use Illuminate\Routing\Router;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 
 /**
@@ -42,13 +43,18 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Bind the settings, read afresh from config on each resolve so a changed
-     * config is seen. The container builds `Api\Client` on them unaided.
+     * config is seen, and the longest wait before a retry, which depends on
+     * whether the process is a web request. The container builds `Api\Client`
+     * on them unaided.
      */
     #[\Override]
     public function register(): void
     {
         // Build the settings from the config each time they are asked for
         $this->app->bind(Configuration::class, Configuration::fromConfig(...));
+
+        // Limit each wait in a web request; a console or queued run waits as long as Bynder asks
+        $this->app->bind(WaitLimit::class, fn (): WaitLimit => WaitLimit::forProcess($this->app->runningInConsole()));
     }
 
     /**
