@@ -41,6 +41,8 @@ final class BynderAsset extends Fieldtype
      */
     protected static $title = 'Bynder Asset';
 
+    // A property default runs as the class loads, so coverage credits no test with it, though `BynderAssetTest` asserts the categories
+    // @pest-mutate-ignore: RemoveArrayItem
     /**
      * Where the fieldtype picker lists it.
      *
