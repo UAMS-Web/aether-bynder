@@ -208,8 +208,9 @@ it('skips a rule whose field the blueprint does not have', function (): void {
     $asset = altAsset();
     altApply($asset, ['description' => ['Nursing, spring'], 'copyright' => ['UAMS Communications']]);
 
-    // Expect no alt text written or flagged
+    // Expect no alt text written or flagged, and the credit rule after it still applied
     expect($asset->get('alternative'))->toBeNull()
+        ->and($asset->get('credit'))->toBe('UAMS Communications')
         ->and(AltAndCredit::review($asset))->toBe([]);
 });
 
@@ -340,12 +341,46 @@ it('clears the flag through the save listener the add-on registers', function ()
         ->and(AltAndCredit::review($asset))->toBe([]);
 });
 
+it('stores the flag list as a list, whichever kinds it holds', function (): void {
+    // Finish the alt text and fall back for the credit
+    $asset = altAsset();
+    altApply($asset, ['property:alt_text' => ['A nurse'], 'property:photographer' => ['A. Photographer']]);
+
+    expect($asset->get(AltAndCredit::REVIEW_KEY))->toBe(['credit']);
+});
+
+it('flags a field that holds no value and that nothing filled', function (mixed $empty): void {
+    // Start from an empty alt text, and fill nothing
+    $asset = altAsset(data: ['alt' => $empty]);
+    altApply($asset, ['copyright' => ['UAMS']]);
+
+    expect(AltAndCredit::review($asset))->toBe(['alt']);
+})->with([
+    'null' => [null],
+    'an empty string' => [''],
+    'an empty list' => [[]],
+]);
+
+it('neither applies nor logs a rule that is turned off', function (): void {
+    // Record what is logged, and turn the alt rule off
+    Event::fake([MessageLogged::class]);
+    config()->set('aether-bynder.alt');
+
+    expect(array_keys(AltAndCredit::rules()))->toBe(['credit']);
+    Event::assertNotDispatched(MessageLogged::class);
+});
+
+it('leaves alone a save of something other than an asset', function (): void {
+    expect(fn () => AltAndCredit::whenSaving(new AssetSaving('not an asset')))->not->toThrow(Throwable::class);
+});
+
 it('reads only the known kinds from the stored flag list', function (): void {
     // Store a list with an unknown kind, a repeat and the kinds out of order
     $asset = altAsset(data: [AltAndCredit::REVIEW_KEY => ['credit', 'other', 'alt', 'credit']]);
 
     expect(AltAndCredit::review($asset))->toBe(['alt', 'credit'])
-        ->and(AltAndCredit::review(altAsset(data: [AltAndCredit::REVIEW_KEY => 'alt'])))->toBe([]);
+        ->and(AltAndCredit::review(altAsset(data: [AltAndCredit::REVIEW_KEY => 'alt'])))->toBe([])
+        ->and(AltAndCredit::review(altAsset(data: [AltAndCredit::REVIEW_KEY => [['alt'], 'credit', 3]])))->toBe(['credit']);
 });
 
 it('lists the saved assets that need review, by path, with what each needs', function (): void {

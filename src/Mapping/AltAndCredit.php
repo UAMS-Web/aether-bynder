@@ -116,10 +116,14 @@ final readonly class AltAndCredit
      */
     public static function whenSaving(AssetSaving $event): void
     {
-        // Leave an asset nothing flagged alone
+        // Leave anything but an asset, and an asset nothing flagged, alone
         $asset = $event->asset;
-        $review = $asset instanceof Asset ? self::review($asset) : [];
-        if (! $asset instanceof Asset || $review === []) {
+        if (! $asset instanceof Asset) {
+            return;
+        }
+
+        $review = self::review($asset);
+        if ($review === []) {
             return;
         }
 
@@ -146,21 +150,22 @@ final readonly class AltAndCredit
     public static function pending(): array
     {
         $pending = [];
-        foreach (AssetContainers::all() as $container) {
-            if (! $container instanceof AssetContainer) {
-                continue;
-            }
 
+        /** @var iterable<AssetContainer> $containers The container repository returns containers. */
+        $containers = AssetContainers::all();
+        foreach ($containers as $container) {
             /** @var QueryBuilder $query Statamic declares no return type for `queryAssets`. */
             $query = $container->queryAssets();
-            $query->whereNotNull(self::REVIEW_KEY);
+
+            // The Stache already returns a container's assets in path order, so no test can tell this call from its absence; it states the order for other drivers
+            // @pest-mutate-ignore: RemoveMethodCall
             $query->orderBy('path');
 
-            /** @var iterable<mixed> $assets An asset query returns a collection of assets. */
+            /** @var iterable<Asset> $assets An asset query returns a collection of assets. */
             $assets = $query->get();
             foreach ($assets as $asset) {
-                $review = $asset instanceof Asset ? self::review($asset) : [];
-                if ($asset instanceof Asset && $review !== []) {
+                $review = self::review($asset);
+                if ($review !== []) {
                     $pending[] = ['asset' => $asset, 'review' => $review];
                 }
             }
@@ -200,7 +205,7 @@ final readonly class AltAndCredit
 
         // Mirror to the blueprint's review toggle, where it has one
         $toggle = config('aether-bynder.review_field');
-        if (is_string($toggle) && $toggle !== '' && $asset->blueprint()->field($toggle) instanceof Field) {
+        if (is_string($toggle) && $asset->blueprint()->field($toggle) instanceof Field) {
             $asset->set($toggle, $review !== []);
         }
     }

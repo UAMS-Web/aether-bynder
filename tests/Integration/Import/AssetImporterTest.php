@@ -299,7 +299,7 @@ it("fills the blueprint fields the container's mapping names, in the saved metad
     ]);
 });
 
-it('fills the alt text and credit by their own rules, flagging a fallback, and leaves them out of the mapping', function (): void {
+it('fills the alt text and credit by their own rules, flagging a fallback, and leaves them out of the mapping', function (?string $fallback, ?string $alt): void {
     // Give the container alt text and credit fields, and map the alt field to the name as well
     Blueprint::setDirectories(['default' => bimRoot().'/blueprints']);
     $blueprint = Blueprint::make('bynder');
@@ -311,20 +311,23 @@ it('fills the alt text and credit by their own rules, flagging a fallback, and l
     $blueprint->save();
 
     config()->set('aether-bynder.mapping', ['alt' => 'name']);
-    config()->set('aether-bynder.alt', ['field' => 'alt', 'source' => 'property:alt_text', 'fallback' => 'description']);
+    config()->set('aether-bynder.alt', ['field' => 'alt', 'source' => 'property:alt_text', 'fallback' => $fallback]);
     config()->set('aether-bynder.credit', ['field' => 'credit', 'source' => 'property:photographer', 'fallback' => null]);
 
     // Import
     bimFakeBynder();
     bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
 
-    // Expect the description as alt text, flagged, rather than the mapped name, and the credit finished
+    // Expect the fallback as alt text, or none, flagged either way, never the mapped name, and the credit finished
     $meta = Yaml::parse(File::get(bimRoot().'/disk/bynder/.meta/campus-aerial.pdf.yaml'));
     $data = is_array($meta) ? $meta['data'] ?? null : null;
-    expect(is_array($data) ? $data['alt'] ?? null : null)->toBe('The campus from the north.')
+    expect(is_array($data) ? $data['alt'] ?? null : null)->toBe($alt)
         ->and(is_array($data) ? $data['credit'] ?? null : null)->toBe('Jane Example')
         ->and(is_array($data) ? $data[AltAndCredit::REVIEW_KEY] ?? null : null)->toBe(['alt']);
-});
+})->with([
+    'a fallback' => ['description', 'The campus from the north.'],
+    'no fallback' => [null, null],
+]);
 
 it('returns the asset already imported rather than importing it again', function (): void {
     // Import twice
