@@ -280,7 +280,9 @@ it('records and logs a failed request, keeping the asset as it was', function ()
         ->and(syncFresh()->get('title'))->toBe('Campus aerial')
         ->and(AssetSynchronizer::record(syncFresh())['result'])->toBe('failed')
         ->and($warnings)->toHaveCount(1)
-        ->and($warnings[0]->context)->toMatchArray(['container' => 'bynder', 'path' => 'campus.jpg', 'bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001']);
+        ->and(array_keys($warnings[0]->context))->toBe(['container', 'path', 'bynder_id', 'reason'])
+        ->and($warnings[0]->context)->toMatchArray(['container' => 'bynder', 'path' => 'campus.jpg', 'bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001'])
+        ->and($warnings[0]->context['reason'])->toBeString()->not->toBe('');
 });
 
 it('reads an unknown or malformed record as never synced', function (mixed $stored): void {
@@ -293,9 +295,11 @@ it('reads an unknown or malformed record as never synced', function (mixed $stor
 ]);
 
 it('finds the imported assets, all or by Bynder id, in path order', function (): void {
+    // Put a file that was not imported on the disk first, so the container lists it beside the imports
+    File::put(test()->syncRoot.'/disk/local.jpg', 'image');
+    expect(Assets::find('bynder::local.jpg'))->toBeInstanceOf(Asset::class);
     syncImported('b.jpg', 'B-ID');
     syncImported('a.jpg', 'A-ID');
-    File::put(test()->syncRoot.'/disk/local.jpg', 'image');
 
     $paths = fn (array $assets): array => array_map(fn (mixed $asset): mixed => $asset instanceof Asset ? $asset->path() : null, $assets);
     expect($paths(AssetSynchronizer::imported()))->toBe(['a.jpg', 'b.jpg'])
@@ -325,6 +329,16 @@ it('syncs only the ids given to the command, forced when asked', function (): vo
         ->expectsOutputToContain('Synced 1 imported assets: 1 updated, 0 unchanged')
         ->assertSuccessful();
     expect(syncRequests())->toBe(1);
+});
+
+it('syncs every imported asset when the only id given is blank', function (): void {
+    syncImported('a.jpg', 'A-ID');
+    syncImported('b.jpg', 'B-ID');
+    syncFakeBynder(['A-ID' => [], 'B-ID' => []]);
+
+    syncArtisan('aether-bynder:sync', ['--id' => ['']])
+        ->expectsOutputToContain('Synced 2 imported assets: 2 updated')
+        ->assertSuccessful();
 });
 
 it('fails the command when an asset fails to sync', function (): void {
@@ -359,7 +373,7 @@ it('syncs the assets of one Bynder id, forced, from the queued job', function ()
 it('queues a sync for a webhook notice carrying the secret', function (array $headers, string $query, string $body): void {
     Bus::fake();
 
-    $this->call('POST', '/!/aether-bynder/webhook'.$query, server: $headers, content: $body)->assertStatus(202);
+    $this->call('POST', '/!/aether-bynder/webhook'.$query, server: $headers, content: $body)->assertStatus(202)->assertExactJson(['message' => 'Sync queued.']);
 
     Bus::assertDispatched(SyncAsset::class, fn (SyncAsset $job): bool => $job->bynderId === 'A1B2C3D4-0000-4000-8000-000000000001');
 })->with([
@@ -372,7 +386,7 @@ it('refuses a webhook notice without the right secret, and queues nothing', func
     Bus::fake();
     config()->set('aether-bynder.webhook_secret', $configured);
 
-    $this->call('POST', '/!/aether-bynder/webhook'.$query, server: $headers, content: json_encode(['media_id' => 'A-ID'], JSON_THROW_ON_ERROR))->assertStatus(401);
+    $this->call('POST', '/!/aether-bynder/webhook'.$query, server: $headers, content: json_encode(['media_id' => 'A-ID'], JSON_THROW_ON_ERROR))->assertStatus(401)->assertExactJson(['message' => 'Unauthorized.']);
 
     Bus::assertNotDispatched(SyncAsset::class);
 })->with([
@@ -386,7 +400,7 @@ it('refuses a webhook notice without the right secret, and queues nothing', func
 it('refuses a webhook notice that names no asset', function (string $body): void {
     Bus::fake();
 
-    $this->call('POST', '/!/aether-bynder/webhook?secret=webhook-secret-value', content: $body)->assertStatus(422);
+    $this->call('POST', '/!/aether-bynder/webhook?secret=webhook-secret-value', content: $body)->assertStatus(422)->assertExactJson(['message' => 'The notice names no Bynder asset.']);
 
     Bus::assertNotDispatched(SyncAsset::class);
 })->with([
@@ -422,7 +436,7 @@ it('logs a subscription confirmation without following it', function (): void {
     Http::fake();
 
     $body = json_encode(['Type' => 'SubscriptionConfirmation', 'SubscribeURL' => 'https://sns.example.test/confirm?token=abc'], JSON_THROW_ON_ERROR);
-    $this->call('POST', '/!/aether-bynder/webhook?secret=webhook-secret-value', content: $body)->assertStatus(202);
+    $this->call('POST', '/!/aether-bynder/webhook?secret=webhook-secret-value', content: $body)->assertStatus(202)->assertExactJson(['message' => 'Subscription confirmation logged.']);
 
     $notices = collect(Event::dispatched(MessageLogged::class))->map(fn (mixed $call): mixed => is_array($call) ? $call[0] ?? null : null)
         ->filter(fn (mixed $event): bool => $event instanceof MessageLogged && $event->level === 'notice')->values();
@@ -460,7 +474,8 @@ it('schedules nothing for an empty schedule, and logs one that is not a cron exp
     $logged = collect(Event::dispatched(MessageLogged::class))->map(fn (mixed $call): mixed => is_array($call) ? $call[0] ?? null : null)
         ->filter(fn (mixed $event): bool => $event instanceof MessageLogged && $event->level === 'warning');
     expect($schedule->events())->toBe([])
-        ->and($logged)->toHaveCount($warnings);
+        ->and($logged)->toHaveCount($warnings)
+        ->and($logged->map(fn (MessageLogged $event): array => $event->context)->values()->all())->toBe($warnings === 1 ? [['schedule' => 'every hour']] : []);
 })->with([
     'null' => [null, 0],
     'empty' => ['', 0],

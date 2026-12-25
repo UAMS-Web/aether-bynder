@@ -152,17 +152,18 @@ class ServiceProvider extends AddonServiceProvider
      */
     public static function scheduleSync(Schedule $schedule): void
     {
-        $cron = config('aether-bynder.sync_schedule');
-        if (! is_string($cron) || trim($cron) === '') {
+        $configured = config('aether-bynder.sync_schedule');
+        $cron = is_string($configured) ? trim($configured) : '';
+        if ($cron === '') {
             return;
         }
 
-        if (! CronExpression::isValidExpression(trim($cron))) {
+        if (! CronExpression::isValidExpression($cron)) {
             Log::warning('aether-bynder.sync_schedule is not a cron expression, so the Bynder sync is not scheduled.', ['schedule' => $cron]);
 
             return;
         }
 
-        $schedule->command(SyncAssets::class)->cron(trim($cron))->withoutOverlapping();
+        $schedule->command(SyncAssets::class)->cron($cron)->withoutOverlapping();
     }
 }

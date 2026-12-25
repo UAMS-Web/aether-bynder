@@ -31,7 +31,12 @@ final class SyncAssets extends Command
     {
         // Read the ids to limit the run to, ignoring blanks
         $option = $this->option('id');
-        $ids = array_values(array_filter(is_array($option) ? $option : [], static fn (mixed $id): bool => is_string($id) && $id !== ''));
+        $ids = [];
+        foreach (is_array($option) ? $option : [] as $id) {
+            if (is_string($id) && $id !== '') {
+                $ids[] = $id;
+            }
+        }
 
         // Sync each asset, counting the results
         $counts = array_fill_keys(AssetSynchronizer::RESULTS, 0);

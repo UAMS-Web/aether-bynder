@@ -112,11 +112,10 @@ final readonly class AssetSynchronizer
     public static function imported(array $bynderIds = []): array
     {
         $assets = [];
-        foreach (AssetContainers::all() as $container) {
-            if (! $container instanceof AssetContainer) {
-                continue;
-            }
 
+        /** @var iterable<AssetContainer> $containers The container repository returns containers. */
+        $containers = AssetContainers::all();
+        foreach ($containers as $container) {
             /** @var QueryBuilder $query Statamic declares no return type for `queryAssets`. */
             $query = $container->queryAssets();
             $query->whereNotNull(AssetImporter::ID_KEY);
@@ -126,12 +125,10 @@ final readonly class AssetSynchronizer
 
             $query->orderBy('path');
 
-            /** @var iterable<mixed> $found An asset query returns a collection of assets. */
+            /** @var iterable<Asset> $found An asset query returns a collection of assets. */
             $found = $query->get();
             foreach ($found as $asset) {
-                if ($asset instanceof Asset) {
-                    $assets[] = $asset;
-                }
+                $assets[] = $asset;
             }
         }
 
