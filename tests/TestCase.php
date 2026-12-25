@@ -75,6 +75,27 @@ abstract class TestCase extends AddonTestCase
         if ($path !== null) {
             $app['config']->set('cache.stores.outpost.path', $path);
         }
+
+        // Point the local search indexes at this worker's directory, if any, since saving an asset updates them
+        $search = self::searchIndexPath($_SERVER['TEST_TOKEN'] ?? null);
+        if ($search !== null) {
+            $app['config']->set('statamic.search.drivers.local.path', $search);
+        }
+    }
+
+    /**
+     * The local search index directory for a parallel worker token, or null
+     * outside a parallel run. Saving an asset updates the search indexes, and
+     * Laravel creates their shared directory by checking for it and then
+     * making it, so two workers saving at once raise `mkdir(): File exists`
+     * (UAMS-Web/aether-bynder#49).
+     *
+     * @param  mixed  $token  The parallel worker token, or null outside a parallel run.
+     * @return ?string The worker's index directory, or null without a usable token.
+     */
+    public static function searchIndexPath(mixed $token): ?string
+    {
+        return is_string($token) || is_int($token) ? storage_path("statamic/search-{$token}") : null;
     }
 
     /**
