@@ -235,13 +235,18 @@ final readonly class AssetImporter
      */
     private function writeOver(Asset $asset, string $bynderId, string $download, string $extension): void
     {
-        $uploads = null;
-        $staged = false;
+        // Name the staged copy, so it can be removed whatever happens to it
+        $name = Str::uuid()->toString().'.'.$extension;
+        $staged = 'aether-bynder/'.$name;
         try {
-            // Stage the file under a name of its own, failing on a write the disk reports as false
             $uploads = Storage::disk(self::uploadsDisk());
-            $staged = $uploads->putFileAs('aether-bynder', new File($download), Str::uuid()->toString().'.'.$extension);
-            if ($staged === false) {
+        } catch (FilesystemException) {
+            throw ImportFailed::notWritten($bynderId);
+        }
+
+        try {
+            // Stage the file, failing on a write the disk reports as false
+            if ($uploads->putFileAs('aether-bynder', new File($download), $name) === false) {
                 throw ImportFailed::notWritten($bynderId);
             }
 
@@ -251,12 +256,10 @@ final readonly class AssetImporter
                 throw ImportFailed::notWritten($bynderId);
             }
         } catch (FilesystemException) {
-            // A disk that cannot be built, is set to throw, or cannot report the size fails the same way
+            // A disk set to throw, or one that cannot report the size, fails the same way
             throw ImportFailed::notWritten($bynderId);
         } finally {
-            if ($staged !== false) {
-                $uploads?->delete($staged);
-            }
+            $uploads->delete($staged);
         }
     }
 

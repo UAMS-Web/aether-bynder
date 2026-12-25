@@ -220,6 +220,36 @@ it('keeps the old file and records a failure when the replacement cannot be stag
         ->and(bimTemporaryFiles())->toBe([]);
 });
 
+it('keeps the old file and records a failure when the uploads disk reports the staging write as failed', function (): void {
+    frImported();
+
+    // Refuse every write to the uploads disk, reporting it as false, as a disk not set to throw does
+    $disk = Storage::disk('replacement-uploads');
+    Storage::set('replacement-uploads', new class($disk->getDriver(), $disk->getAdapter(), $disk->getConfig()) extends FilesystemAdapter
+    {
+        /**
+         * Refuse the write.
+         *
+         * @param  string  $path  The path.
+         * @param  StreamInterface|Illuminate\Http\File|UploadedFile|string|resource  $contents  The contents.
+         * @param  mixed  $options  The options.
+         * @return bool False.
+         */
+        #[Override]
+        public function put($path, $contents, $options = []): bool
+        {
+            return false;
+        }
+    });
+
+    $result = frSync(['fileSize' => 2000]);
+
+    expect($result)->toBe('failed')
+        ->and(frContents())->toBe(bimImage())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:1000')
+        ->and(bimTemporaryFiles())->toBe([]);
+});
+
 it('records a failure, to try again, when the new file is not written over the old one', function (): void {
     frImported();
 
