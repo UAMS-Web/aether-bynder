@@ -16,6 +16,7 @@
 **Reference**
 
 - [Reference](Reference.md)
+- [Copying or referencing assets](Copying-or-referencing-assets.md)
 - [README](https://github.com/UAMS-Web/aether-bynder#readme)
 
 **Project**

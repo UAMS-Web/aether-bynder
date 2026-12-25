@@ -119,3 +119,10 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 - **Why:** the ticket asks for a flag on an existing blueprint field where there is one and a stored flag otherwise; keeping the stored list always, and mirroring it, gives the listing one place to read whatever the blueprint holds. "Fallback" is read as the source a site chose as second best, so it is named in the rule rather than inferred from which source filled the field.
 - **Rejected:** flagging only from `mapping` entries (no way to say which source was the fallback); a separate review store outside the asset (a second record to keep in step with the asset's own data).
 - **Defaults:** alt text has no source and falls back to the description, so every import is flagged until a portal names an alt-text metaproperty; credit comes from the copyright field with no fallback.
+
+## 2026-12-25: Imported files are copied, never referenced live (UAMS-Web/aether-bynder#11)
+
+- **Decided:** every imported file is copied into a Statamic asset container and served by the site. Storing only a Bynder id and URL, and serving the file from Bynder's delivery network, is not supported, for the whole site or for a field.
+- **Why:** a copied file keeps Glide manipulation, caching, focal points and the site's own delivery, and pages do not depend on Bynder's availability. It matches what the add-on already does: the import downloads the file, and a sync never deletes a copy.
+- **Rejected:** reference only (Statamic could not manipulate or cache the file, and a withdrawn asset would break every page using it); a per-field choice (the most code and two behaviors to test, with no field yet needing a live reference).
+- **Residual:** ending usage rights in Bynder does not take a copy off the site; a sync records the withdrawal and an editor removes the asset. A reference mode is filed as a new ticket only if a real field needs one. The comparison is the wiki page `Copying-or-referencing-assets.md`.
