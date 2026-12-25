@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Facades\Statamic\Imaging\ImageValidator;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -889,6 +890,7 @@ it('refuses a redirect to a host that is not public, and leaves nothing behind',
     'a name resolving to a private address' => ['https://internal.example.test/campus.pdf', 'internal.example.test'],
     'the cloud metadata address' => ['http://169.254.169.254/latest/meta-data/', '169.254.169.254'],
     'a NAT64 address' => ['http://[64:ff9b::a9fe:a9fe]/latest/meta-data/', '[64:ff9b::a9fe:a9fe]'],
+    'a local-use NAT64 address' => ['http://[64:ff9b:1::a9fe:a9fe]/latest/meta-data/', '[64:ff9b:1::a9fe:a9fe]'],
 ]);
 
 it('refuses a location that is not HTTP or HTTPS with a plain host, without naming it', function (string $download, bool $redirect): void {
@@ -909,6 +911,8 @@ it('refuses a location that is not HTTP or HTTPS with a plain host, without nami
     'an FTP redirect' => ['ftp://files.example.test/campus.pdf', true],
     'a non-ASCII host, which cURL would look up under another name' => ["https://b\u{fc}cher.example.test/campus.pdf", false],
     'a non-ASCII host in a redirect' => ["https://b\u{fc}cher.example.test/campus.pdf", true],
+    'no scheme' => ['//files.example.test/o/campus.pdf', false],
+    'no host in a redirect' => ['http:/campus.pdf', true],
 ]);
 
 it('reports no connection when a redirect leads to a host that cannot be reached', function (): void {
@@ -946,4 +950,47 @@ it('treats a redirect with no location as the answer, and saves nothing', functi
     expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 could not be downloaded (HTTP 302). Nothing was saved.')
         ->and(bimRequests('files.example.test'))->toHaveCount(1)
         ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('resolves a relative redirect against a URL on its own port', function (): void {
+    // Redirect from a URL on its own port to an absolute path
+    $seen = [];
+    bimFakeBynder(download: 'https://files.example.test:8443/o/campus.pdf', file: static function (Request $request) use (&$seen) {
+        $seen[] = $request->url();
+
+        return count($seen) === 1 ? Http::response('', 302, ['Location' => '/x/campus.pdf']) : Http::response(bimImage());
+    });
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the redirect to keep the port
+    expect($seen)->toBe(['https://files.example.test:8443/o/campus.pdf', 'https://files.example.test:8443/x/campus.pdf']);
+});
+
+it('resolves a relative redirect against a URL with no path, and a fragment redirect without the fragment it came with', function (): void {
+    // Redirect to a URL with no path, which redirects to a relative name, which redirects to a fragment
+    $answers = [
+        Http::response('', 302, ['Location' => 'https://cdn.example.test']),
+        Http::response('', 302, ['Location' => 'campus.pdf#old']),
+        Http::response('', 302, ['Location' => '#part']),
+        Http::response(bimImage()),
+    ];
+    $seen = [];
+    bimFakeBynder(download: 'https://files.example.test/o/campus.pdf', file: static function (Request $request) use (&$seen, &$answers): ?PromiseInterface {
+        $seen[] = $request->url();
+
+        return array_shift($answers);
+    });
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the name resolved against the root, and the fragment dropped
+    expect($seen)->toBe([
+        'https://files.example.test/o/campus.pdf',
+        'https://cdn.example.test',
+        'https://cdn.example.test/campus.pdf#old',
+        'https://cdn.example.test/campus.pdf',
+    ]);
 });

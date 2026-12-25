@@ -377,6 +377,8 @@ final readonly class AssetImporter
         }
 
         // Refuse the NAT64 prefixes, which can reach any IPv4 address behind the gateway
+        // `inet_pton` returns false only for an invalid address, and `filter_var` has just validated this one
+        // @pest-mutate-ignore: RemoveStringCast
         $packed = (string) inet_pton($address);
 
         return ! str_starts_with($packed, "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00")
@@ -398,19 +400,21 @@ final readonly class AssetImporter
         }
 
         // A scheme-relative location takes the scheme of the URL it came from
+        // The URL it came from was requested, so `pin` has already found its scheme to be HTTP or HTTPS
+        // @pest-mutate-ignore: RemoveStringCast
         $scheme = (string) parse_url($from, PHP_URL_SCHEME);
         if (str_starts_with($location, '//')) {
             return "{$scheme}:{$location}";
         }
 
         // A fragment alone leaves the URL as it was, and a query alone replaces its query
-        $base = explode('#', $from, 2)[0];
+        $base = Str::before($from, '#');
         if (str_starts_with($location, '#')) {
             return $base;
         }
 
         if (str_starts_with($location, '?')) {
-            return explode('?', $base, 2)[0].$location;
+            return Str::before($base, '?').$location;
         }
 
         // Anything else resolves against the origin, and a relative path against the directory of the path
