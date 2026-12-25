@@ -2,7 +2,7 @@
 
 A Statamic add-on that browses a [Bynder](https://www.bynder.com/) asset library from the Control Panel and brings the chosen assets, their metadata and their credits into Statamic asset containers.
 
-It adds a **Bynder Asset** fieldtype whose **Browse Bynder** button searches the portal and imports the chosen assets into an asset container through the queue, fills their fields, alt text and credit from Bynder's metadata, and keeps them current by a scheduled sync and a webhook. The [wiki](https://github.com/UAMS-Web/aether-bynder/wiki) holds the documentation.
+It adds a **Bynder Asset** fieldtype whose **Browse Bynder** button searches the portal and imports the chosen assets into an asset container through the queue, fills their fields, alt text and credit from Bynder's metadata, and keeps them current by a scheduled sync and a webhook. Each imported file is copied into the container and served by the site; referencing files on Bynder's delivery network is not supported (see [Copying or referencing assets](https://github.com/UAMS-Web/aether-bynder/wiki/Copying-or-referencing-assets)). The [wiki](https://github.com/UAMS-Web/aether-bynder/wiki) holds the documentation.
 
 ## Requirements
 
@@ -40,6 +40,7 @@ Then open **Utilities**, then **Bynder**, in the Control Panel to check the conn
 - [Setting up the Bynder portal](https://github.com/UAMS-Web/aether-bynder/wiki/Setting-up-the-Bynder-portal): the credentials, their scopes, the authorization-code sign-in and the webhook.
 - [Reference](https://github.com/UAMS-Web/aether-bynder/wiki/Reference): every setting and environment variable, metadata mapping, alt text and credit, the sync and webhook, permissions and commands.
 - [Troubleshooting](https://github.com/UAMS-Web/aether-bynder/wiki/Troubleshooting): each message the add-on shows or logs, its cause and its fix.
+- [Copying or referencing assets](https://github.com/UAMS-Web/aether-bynder/wiki/Copying-or-referencing-assets): why the add-on copies each file rather than linking to Bynder, compared on performance, availability, image manipulation, licensing and withdrawal.
 
 ## License
 
