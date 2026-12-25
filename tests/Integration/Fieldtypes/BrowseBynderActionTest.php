@@ -72,6 +72,5 @@ it('provides the settings to the Control Panel script for each request', functio
 
     $variables = Statamic::jsonVariables(Request::create('/cp'));
 
-    expect($variables)->toHaveKey('aetherBynder')
-        ->and($variables['aetherBynder'])->toBe(BrowseBynderAction::settings());
+    expect($variables)->toHaveKey('aetherBynder', BrowseBynderAction::settings());
 });
