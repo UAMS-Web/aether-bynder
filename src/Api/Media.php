@@ -30,6 +30,7 @@ final readonly class Media
      * @param  ?int  $width  Its width in pixels, if Bynder sends one.
      * @param  ?int  $height  Its height in pixels, if Bynder sends one.
      * @param  ?int  $fileSize  The size in bytes of its original file, if Bynder sends one.
+     * @param  ?string  $originalItem  The id of the active original among its file versions (`mediaItems`), if Bynder sends one; a new upload gets a new id.
      */
     public function __construct(
         public string $id,
@@ -50,6 +51,7 @@ final readonly class Media
         public ?int $width,
         public ?int $height,
         public ?int $fileSize = null,
+        public ?string $originalItem = null,
     ) {}
 
     /**
@@ -88,6 +90,7 @@ final readonly class Media
             width: Read::positiveInt($data, 'width'),
             height: Read::positiveInt($data, 'height'),
             fileSize: Read::positiveInt($data, 'fileSize'),
+            originalItem: self::originalItem($data),
         );
     }
 
@@ -111,6 +114,26 @@ final readonly class Media
         }
 
         return $thumbnails;
+    }
+
+    /**
+     * The id of the active original among an asset's file versions, which
+     * Bynder lists under `mediaItems` when asked with `versions=1`.
+     *
+     * @param  array<array-key, mixed>  $data  The media item.
+     * @return ?string The id, or null when Bynder lists no active original.
+     */
+    private static function originalItem(array $data): ?string
+    {
+        // Take the first entry that is the original and the active version
+        $items = $data['mediaItems'] ?? null;
+        foreach (is_array($items) ? $items : [] as $item) {
+            if (is_array($item) && Read::string($item, 'type') === 'original' && Read::flag($item, 'active')) {
+                return Read::string($item, 'id');
+            }
+        }
+
+        return null;
     }
 
     /**

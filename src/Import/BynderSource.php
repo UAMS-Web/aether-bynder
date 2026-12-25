@@ -43,13 +43,15 @@ final readonly class BynderSource implements ImportSource
     /**
      * What tells the file an import takes from a Bynder asset apart from one
      * that replaces it in Bynder (UAMS-Web/aether-bynder#53): the configured
-     * derivative's URL, or the original's size in bytes. The original's
-     * download location is signed afresh on each request, so its URL tells
-     * nothing apart.
+     * derivative's URL, or for the original the id Bynder gives its active
+     * file version (UAMS-Web/aether-bynder#59), falling back to its size in
+     * bytes. The original's download location is signed afresh on each
+     * request, so its URL tells nothing apart, and a size alone misses a
+     * replacement of the same size.
      *
      * @param  Media  $media  The Bynder asset.
      * @param  ?string  $derivative  The configured derivative, or null for the original.
-     * @return ?string The fingerprint, or null when Bynder sends no size for the original or lists no such derivative.
+     * @return ?string The fingerprint, or null when Bynder sends neither a file version nor a size for the original, or lists no such derivative.
      */
     public static function fingerprint(Media $media, ?string $derivative): ?string
     {
@@ -57,6 +59,10 @@ final readonly class BynderSource implements ImportSource
             $url = $media->thumbnails[$derivative] ?? null;
 
             return $url === null ? null : 'url:'.$url;
+        }
+
+        if ($media->originalItem !== null) {
+            return 'item:'.$media->originalItem;
         }
 
         return $media->fileSize === null ? null : 'size:'.$media->fileSize;

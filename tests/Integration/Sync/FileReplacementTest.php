@@ -453,7 +453,7 @@ it('takes the current size for an asset imported before sizes were recorded, dow
         ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:2000');
 });
 
-it('tells a file by the derivative URL, or the original size', function (?string $derivative, array $data, ?string $fingerprint): void {
+it("tells a file by the derivative URL, or the original's file version or size", function (?string $derivative, array $data, ?string $fingerprint): void {
     $media = Media::fromArray(['id' => 'A1', ...$data], '/api/v4/media/A1/');
 
     expect(BynderSource::fingerprint($media, $derivative))->toBe($fingerprint);
@@ -463,6 +463,8 @@ it('tells a file by the derivative URL, or the original size', function (?string
     'the original, with no size' => [null, [], null],
     'a derivative, by its URL' => ['webimage', ['thumbnails' => ['webimage' => 'https://cdn.example.test/web.jpg'], 'fileSize' => 1234], 'url:https://cdn.example.test/web.jpg'],
     'a derivative Bynder does not list' => ['webimage', ['fileSize' => 1234], null],
+    'the original, by its file version over its size' => [null, ['fileSize' => 1234, 'mediaItems' => [['id' => 'V2', 'type' => 'original', 'active' => 1]]], 'item:V2'],
+    'a derivative, by its URL whatever the file version' => ['webimage', ['thumbnails' => ['webimage' => 'https://cdn.example.test/web.jpg'], 'mediaItems' => [['id' => 'V2', 'type' => 'original', 'active' => 1]]], 'url:https://cdn.example.test/web.jpg'],
 ]);
 
 it("counts a replaced file in the command's summary", function (): void {
@@ -476,4 +478,49 @@ it("counts a replaced file in the command's summary", function (): void {
 
     $pending->expectsOutputToContain('Synced 1 imported assets: 0 updated, 1 with a new file, 0 unchanged')->assertSuccessful()->run();
     expect(File::get(bimRoot().'/disk/bynder/campus-aerial.pdf'))->toBe(frNewFile());
+});
+
+/**
+ * Bynder's file versions with one active original.
+ *
+ * @param  string  $id  The active original's id.
+ * @return list<array<string, mixed>> The versions.
+ */
+function frVersions(string $id): array
+{
+    return [['id' => 'V0', 'type' => 'original', 'active' => 0], ['id' => $id, 'type' => 'original', 'active' => 1]];
+}
+
+it('brings in an original replaced with a file of the same size, by its file version', function (): void {
+    frImported(['fileSize' => 1000, 'mediaItems' => frVersions('V1')]);
+    expect(frFresh()->get(AssetImporter::FILE_KEY))->toBe('item:V1');
+
+    $result = frSync(['fileSize' => 1000, 'mediaItems' => frVersions('V2')]);
+
+    expect($result)->toBe('replaced')
+        ->and(frContents())->toBe(frNewFile())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('item:V2');
+});
+
+it('downloads nothing when the file version did not change, whatever the size', function (): void {
+    frImported(['fileSize' => 1000, 'mediaItems' => frVersions('V1')]);
+    $from = frSent();
+
+    $result = frSync(['fileSize' => 2000, 'mediaItems' => frVersions('V1')]);
+
+    expect($result)->toBe('updated')
+        ->and(frDownloadsSince($from))->toBe(0)
+        ->and(frContents())->toBe(bimImage());
+});
+
+it('takes the file version for an asset recorded by size, downloading nothing', function (): void {
+    frImported();
+    $from = frSent();
+
+    $result = frSync(['fileSize' => 1000, 'mediaItems' => frVersions('V1')]);
+
+    expect($result)->toBe('updated')
+        ->and(frDownloadsSince($from))->toBe(0)
+        ->and(frContents())->toBe(bimImage())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('item:V1');
 });
