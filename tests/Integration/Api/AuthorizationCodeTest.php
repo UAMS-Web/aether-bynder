@@ -668,6 +668,10 @@ it('refreshes without a lock on a cache store that offers none', function (): vo
             return $this->values->get($key);
         }
 
+        /**
+         * @param  array<mixed>  $keys
+         * @return array<mixed>
+         */
         public function many(array $keys): array
         {
             return $this->values->many($keys);
@@ -678,17 +682,20 @@ it('refreshes without a lock on a cache store that offers none', function (): vo
             return $this->values->put($key, $value, $seconds);
         }
 
+        /**
+         * @param  array<mixed>  $values
+         */
         public function putMany(array $values, $seconds): bool
         {
             return $this->values->putMany($values, $seconds);
         }
 
-        public function increment($key, $value = 1): int|bool
+        public function increment($key, $value = 1): int
         {
             return $this->values->increment($key, $value);
         }
 
-        public function decrement($key, $value = 1): int|bool
+        public function decrement($key, $value = 1): int
         {
             return $this->values->decrement($key, $value);
         }
