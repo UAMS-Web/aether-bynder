@@ -232,7 +232,7 @@ it('keeps a value an editor changed in Statamic', function (): void {
         ->and(syncFresh()->get('caption'))->toBe('Seen from the north.');
 });
 
-it('fills the alt text and credit by their own rules, not the mapping, flagging a fallback', function (): void {
+it('fills the alt text and credit by their own rules, not the mapping, flagging a fallback or an empty field', function (?string $fallback, ?string $alt): void {
     // Give the blueprint alt text and credit fields, and map the alt field to the name as well
     $blueprint = Blueprint::find('assets/bynder');
     if ($blueprint === null) {
@@ -247,16 +247,20 @@ it('fills the alt text and credit by their own rules, not the mapping, flagging 
     $blueprint->save();
 
     config()->set('aether-bynder.mapping', ['title' => 'name', 'alt' => 'name']);
+    config()->set('aether-bynder.alt', ['field' => 'alt', 'source' => null, 'fallback' => $fallback]);
     syncImported();
     syncFakeBynder(['A1B2C3D4-0000-4000-8000-000000000001' => []]);
 
     app(AssetSynchronizer::class)->sync(syncFresh());
 
     $asset = syncFresh();
-    expect($asset->get('alt'))->toBe('The campus from the north.')
+    expect($asset->get('alt'))->toBe($alt)
         ->and($asset->get('credit'))->toBe('2026 UAMS')
         ->and($asset->get(AltAndCredit::REVIEW_KEY))->toBe(['alt']);
-});
+})->with([
+    'the fallback description' => ['description', 'The campus from the north.'],
+    'no fallback, leaving the field empty' => [null, null],
+]);
 
 it('records a withdrawn asset, keeps it and its file, and saves only once', function (): void {
     syncImported(data: ['title' => 'Campus aerial']);
