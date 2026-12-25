@@ -202,7 +202,7 @@ it("brings in a replaced file under the same path, keeping the asset's data", fu
         ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
         ->and(bimTemporaryFiles())->toBe([])
         ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
-    Event::assertDispatched(AssetReuploaded::class, static fn (AssetReuploaded $event): bool => $event->asset->id() === $id);
+    Event::assertDispatched(AssetReuploaded::class, static fn (AssetReuploaded $event): bool => $event->asset instanceof Asset && $event->asset->id() === $id);
 });
 
 it('keeps the old file and records a failure when the replacement cannot be staged', function (): void {
