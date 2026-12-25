@@ -44,7 +44,9 @@ Two things cover the gap:
   imported name is still exported (`aether-form-settings` has one in
   `resources/js/statamic-imports.test.js`). It catches a dropped export, which this harness cannot.
 - **A browser-driven check** against a running Control Panel (Playwright, where the repository
-  declares it) for how Statamic renders its own components. The harness does not replace it.
+  declares it) for how Statamic renders its own components. The harness does not replace it. The
+  [`keyboard-accessible-forms`](../keyboard-accessible-forms/SKILL.md) skill describes one: a
+  keyboard-only save and reopen that finds each field by its accessible name.
 
 **Which stubs are read from Statamic and which are the harness's own assumption.** Only the
 `FieldtypeMixin` stand-in is read from a Statamic bundle (below). The rest are the harness's own
