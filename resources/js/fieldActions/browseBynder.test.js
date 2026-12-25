@@ -1,6 +1,6 @@
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browseBynderAction, STACK } from './browseBynder.js';
+import { browse, browseBynderAction, STACK } from './browseBynder.js';
 
 // The Browse Bynder action of the standard assets field (UAMS-Web/aether-bynder#51): where it shows,
 // and what choosing assets in it adds to the field.
@@ -48,13 +48,14 @@ function runOn({ value = [], config = {}, statuses = {}, post } = {}) {
         value,
         __: (key) => key,
         $toast: { error: vi.fn() },
+        $progress: { loading: vi.fn() },
         $axios: {
             post: post ?? vi.fn(async (url, { id }) => ({ data: { id, status: `/cp/utilities/bynder/imports/${id}` } })),
             get: vi.fn(async (url) => ({ data: statuses[url.split('/').pop()] })),
         },
     };
     const update = vi.fn((ids) => { vm.value = ids; });
-    const done = browseBynderAction((key) => key).run({ vm, config, value, meta: metaFor('bynder'), update });
+    const done = browse({ vm, config, value, meta: metaFor('bynder'), update, handle: 'photos' });
 
     return { vm, update, done };
 }
@@ -85,6 +86,34 @@ describe('browseBynderAction', () => {
 
     it('shows nowhere the user may not upload', () => {
         expect(visible({ canUpload: false })).toBe(false);
+    });
+
+    it('shows on no field that disallows uploads or files by a dynamic folder', () => {
+        expect(visible({ config: { allow_uploads: true } })).toBe(true);
+        expect(visible({ config: { allow_uploads: false } })).toBe(false);
+        expect(visible({ config: { dynamic: 'id' } })).toBe(false);
+    });
+
+    it('runs without handing Statamic a promise, so no progress shows while the browser is open', () => {
+        const vm = { value: [], __: (key) => key, $progress: { loading: vi.fn() } };
+
+        expect(browseBynderAction((key) => key).run({ vm, config: {}, update: vi.fn(), handle: 'photos' })).toBeUndefined();
+        expect(appended).toHaveLength(1);
+        expect(vm.$progress.loading).not.toHaveBeenCalled();
+    });
+
+    it('shows the field as loading while the imports run', async () => {
+        let finish;
+        const post = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+        const { vm, done } = runOn({ post, statuses: { A1: imported('A1') } });
+
+        appended[0].handlers.select(['A1']);
+        await flushPromises();
+        expect(vm.$progress.loading.mock.calls).toEqual([['aether-bynder-photos', true]]);
+
+        finish({ data: { id: 'A1', status: '/cp/utilities/bynder/imports/A1' } });
+        await done;
+        expect(vm.$progress.loading.mock.calls).toEqual([['aether-bynder-photos', true], ['aether-bynder-photos', false]]);
     });
 
     it('shows only while the field has room', () => {
@@ -175,6 +204,7 @@ describe('browseBynderAction', () => {
         await flushPromises();
 
         expect(vm.$axios.post).not.toHaveBeenCalled();
+        expect(vm.$progress.loading).not.toHaveBeenCalled();
         expect(update).not.toHaveBeenCalled();
         expect(appended[0].destroyed).toBe(true);
     });

@@ -6,11 +6,12 @@ import { assetIds, maxFiles, tryImportBynderAsset } from '../imports.js';
  * `statamic/cms` 6.43.2, which shows a quick action as a button in the field's header.
  *
  * The action shows only where the field's container is the one Bynder imports into, the user may
- * upload to it, and the field has room for another asset. The add-on provides the container and the
- * routes as `aetherBynder` in the Control Panel's script variables, and only to a user with the
- * `access bynder utility` permission. Choosing assets imports each one that fits, then adds the
- * imported assets to the field's value at once; each failed import shows its message as an error
- * toast and adds nothing.
+ * upload to it, the field allows uploads and has no dynamic folder, and the field has room for
+ * another asset. The add-on provides the container and the routes as `aetherBynder` in the Control
+ * Panel's script variables, and only to a user with the `access bynder utility` permission. Choosing
+ * assets imports each one that fits, into the import folder rather than the field's own `folder`,
+ * then adds the imported assets to the field's value at once; each failed import shows its message
+ * as an error toast and adds nothing.
  */
 
 /** The name the Bynder browser's stack is registered under, for `Statamic.$components.append()`. */
@@ -45,13 +46,26 @@ function choose({ searchUrl, types }, multiple) {
     });
 }
 
-// Choose Bynder assets, import those that fit, and add the imported assets to the field
-async function browse({ vm, config, update }) {
+/**
+ * Choose Bynder assets, import those that fit, and add the imported assets to the field.
+ *
+ * @param {object} payload The field-action payload: the fieldtype `vm`, its `config`, `update`, `handle` and `fieldPathPrefix`.
+ * @returns {Promise<void>} Settles once the imports finish and the value is updated.
+ */
+export async function browse({ vm, config, update, fieldPathPrefix, handle }) {
+    const progressName = `aether-bynder-${fieldPathPrefix ?? handle}`;
     const routes = settings();
     const chosen = await choose(routes, room(config, vm.value) > 1);
     const fitting = chosen.slice(0, room(config, vm.value));
+    if (fitting.length === 0) {
+        return;
+    }
+
+    // Show the field as loading while the imports run, not while the browser is open
     const fallback = vm.__('The Bynder asset could not be imported.');
+    vm.$progress.loading(progressName, true);
     const results = await Promise.all(fitting.map((bynderId) => tryImportBynderAsset(vm.$axios, routes, bynderId, fallback)));
+    vm.$progress.loading(progressName, false);
 
     // Show each failure, and add each imported asset the field does not hold, as far as the field has room
     const ids = assetIds(vm.value);
@@ -86,8 +100,13 @@ export function browseBynderAction(translate) {
             return routes !== null
                 && meta?.container?.id === routes.container
                 && meta.container.can_upload === true
+                && config?.allow_uploads !== false
+                && !config?.dynamic
                 && room(config, value) > 0;
         },
-        run: browse,
+        // Return nothing, so Statamic shows no progress while the browser is open; `browse` shows its own
+        run: (payload) => {
+            browse(payload);
+        },
     };
 }
