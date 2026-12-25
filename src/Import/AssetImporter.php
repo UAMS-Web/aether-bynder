@@ -23,6 +23,7 @@ use Statamic\Rules\AllowedFile;
 use Symfony\Component\Mime\MimeTypes;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Configuration;
+use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 use UAMSWeb\Aether\Bynder\Mapping\FieldMapping;
 use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
@@ -79,6 +80,7 @@ final readonly class AssetImporter
      * @param  Configuration  $configuration  The add-on's settings.
      * @param  Http  $http  The HTTP client factory the file downloads through.
      * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
+     * @param  AltAndCredit  $altAndCredit  Fills the alt text and credit, flagging what needs review.
      * @param  HostResolver  $resolver  Looks up where a download would connect.
      * @param  ?string  $temporaryDirectory  Where a download is kept until it is saved; the system's temporary directory when null.
      * @param  int  $lockWait  How long, in seconds, an import waits for another import of the same id.
@@ -88,6 +90,7 @@ final readonly class AssetImporter
         private Configuration $configuration,
         private Http $http,
         private MetadataMapper $mapper,
+        private AltAndCredit $altAndCredit,
         private HostResolver $resolver,
         private ?string $temporaryDirectory = null,
         private int $lockWait = 30,
@@ -218,8 +221,10 @@ final readonly class AssetImporter
             $asset = $container->makeAsset($path);
             $asset->set(self::ID_KEY, $bynderId);
 
-            // Fill the blueprint fields the container's mapping names, before the one save
-            $this->mapper->apply($asset, $source->metadata, FieldMapping::forContainer($container->handle()));
+            // Fill the blueprint fields the container's mapping names, leaving the alt text and credit to their own rules, before the one save
+            $mapping = array_diff_key(FieldMapping::forContainer($container->handle()), array_flip(AltAndCredit::fields()));
+            $this->mapper->apply($asset, $source->metadata, $mapping);
+            $this->altAndCredit->apply($asset, $source->metadata);
 
             // `upload` returns false, though its docblock says the asset, when an `AssetCreating` listener stops it
             $uploaded = $asset->upload($file);

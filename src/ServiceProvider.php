@@ -8,9 +8,11 @@ use Cron\CronExpression;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Statamic\Assets\Asset;
+use Statamic\Events\AssetSaving;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\Bynder\Api\Client;
@@ -25,6 +27,7 @@ use UAMSWeb\Aether\Bynder\Import\BynderSource;
 use UAMSWeb\Aether\Bynder\Import\DnsHostResolver;
 use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
+use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 use UAMSWeb\Aether\Bynder\Sync\AssetSynchronizer;
 
 /**
@@ -104,6 +107,9 @@ class ServiceProvider extends AddonServiceProvider
                 ->name('aether-bynder.webhook');
         });
 
+        // Clear an alt text or credit review flag once an editor replaces the value it was raised for
+        Event::listen(AssetSaving::class, AltAndCredit::whenSaving(...));
+
         // Register the utility when Statamic boots its utilities
         Utility::extend(function (): void {
             // Describe and render the utility, one call each, since the fluent setters return mixed.
@@ -134,6 +140,12 @@ class ServiceProvider extends AddonServiceProvider
                         'url' => $asset->editUrl(),
                         ...AssetSynchronizer::record($asset),
                     ], AssetSynchronizer::imported()),
+                    'review' => array_map(static fn (array $item): array => [
+                        'path' => $item['asset']->path(),
+                        'container' => $item['asset']->container()->title(),
+                        'url' => $item['asset']->editUrl(),
+                        'review' => $item['review'],
+                    ], AltAndCredit::pending()),
                 ];
             });
 
