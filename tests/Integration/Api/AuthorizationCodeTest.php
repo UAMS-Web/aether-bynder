@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\Store;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
@@ -13,6 +17,7 @@ use UAMSWeb\Aether\Bynder\Api\Exceptions\AuthenticationFailed;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\RateLimited;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\ServerUnavailable;
 use UAMSWeb\Aether\Bynder\Api\RefreshTokens;
+use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Configuration;
 use UAMSWeb\Aether\Bynder\MissingConfiguration;
 
@@ -63,6 +68,22 @@ function bacRequests(string $fragment): array
     return array_values(Http::recorded(static fn (Request $request): bool => str_contains($request->url(), $fragment))
         ->map(static fn (array $pair): Request => $pair[0])
         ->all());
+}
+
+/**
+ * The cache key of the access token refreshed from the sign-in.
+ */
+function bacTokenKey(): string
+{
+    return 'aether-bynder.access-token.'.hash('sha256', "https://portal.example.test\nclient-id-value").'.authorization-code';
+}
+
+/**
+ * The name of the lock a refresh of the sign-in holds.
+ */
+function bacLockName(): string
+{
+    return 'aether-bynder.refresh.'.hash('sha256', "https://portal.example.test\nclient-id-value");
 }
 
 /**
@@ -471,6 +492,212 @@ it('tries a newer sign-in only once, and leaves one it did not send', function (
     expect(bacRequests('/oauth2/token'))->toHaveCount(2)
         ->and($thrown?->getMessage())->toBe("Bynder's token endpoint refused the stored sign-in with HTTP 400. Sign in again from the Bynder utility.")
         ->and(app(RefreshTokens::class)->get())->toBe('refresh-3');
+});
+
+it('waits for a refresh under way and uses the access token it cached, sending no refresh of its own', function (): void {
+    // Store a sign-in, and hold the refresh lock as another request does mid-refresh
+    app(RefreshTokens::class)->put('refresh-1');
+    $other = Cache::lock(bacLockName(), 30);
+    expect($other->get())->toBeTrue();
+
+    // The other request finishes while this one waits: it stores the rotated sign-in and its access token
+    Sleep::whenFakingSleep(function () use ($other): void {
+        if (Cache::get(bacTokenKey()) === null) {
+            app(RefreshTokens::class)->put('refresh-2');
+            Cache::put(bacTokenKey(), 'access-other', 600);
+            $other->release();
+        }
+    });
+    Http::fake([
+        bacTokenUrl() => Http::response(['error' => 'invalid_grant'], 400),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect no refresh sent, the other request's access token used, and its sign-in kept
+    expect(bacRequests('/oauth2/token'))->toBe([])
+        ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-other'])
+        ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
+});
+
+it('refreshes with the sign-in a refresh under way stored when the access token it cached is empty', function (): void {
+    // Store a sign-in, and hold the refresh lock as another request does mid-refresh
+    app(RefreshTokens::class)->put('refresh-1');
+    $other = Cache::lock(bacLockName(), 30);
+    expect($other->get())->toBeTrue();
+
+    // The other request stores the rotated sign-in but caches an empty access token, then lets go
+    Sleep::whenFakingSleep(function () use ($other): void {
+        app(RefreshTokens::class)->put('refresh-2');
+        Cache::put(bacTokenKey(), '', 600);
+        $other->release();
+    });
+    Http::fake([
+        bacTokenUrl() => fn (Request $request) => ($request->data()['refresh_token'] ?? null) === 'refresh-2'
+            ? Http::response(['access_token' => 'access-2', 'expires_in' => 3600])
+            : Http::response(['error' => 'invalid_grant'], 400),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect one refresh, with the rotated sign-in, and that sign-in kept
+    $refreshes = bacRequests('/oauth2/token');
+    expect($refreshes)->toHaveCount(1)
+        ->and($refreshes[0]->data()['refresh_token'] ?? null)->toBe('refresh-2')
+        ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-2'])
+        ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
+});
+
+it('holds the refresh lock while it refreshes, for at most 30 seconds, and lets go after', function (): void {
+    // Store a sign-in, and look at the lock while the refresh is sent
+    app(RefreshTokens::class)->put('refresh-1');
+    $held = [];
+    Http::fake([
+        bacTokenUrl() => function () use (&$held) {
+            // Taken now, and lapsed only after its 30 seconds
+            $held[] = Cache::lock(bacLockName(), 1)->get();
+            test()->travel(29)->seconds();
+            $held[] = Cache::lock(bacLockName(), 1)->get();
+            test()->travel(2)->seconds();
+            $probe = Cache::lock(bacLockName(), 1);
+            $held[] = $probe->get();
+            $probe->release();
+
+            return Http::response(['access_token' => 'access-2', 'expires_in' => 3600]);
+        },
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect the lock held through the refresh until it lapsed, and free afterwards
+    $after = Cache::lock(bacLockName(), 1);
+    expect($held)->toBe([false, false, true])
+        ->and($after->get())->toBeTrue();
+});
+
+it('lets go of the refresh lock when the refresh is refused', function (): void {
+    // Store a sign-in, and refuse the refresh
+    app(RefreshTokens::class)->put('refresh-1');
+    Http::fake([bacTokenUrl() => Http::response(['error' => 'invalid_grant'], 400)]);
+
+    // Search, which asks for a new sign-in
+    expect(fn () => app(Client::class)->searchMedia())->toThrow(AuthenticationFailed::class);
+
+    // Expect the lock free
+    expect(Cache::lock(bacLockName(), 1)->get())->toBeTrue();
+});
+
+it('gives up after waiting 10 seconds for a refresh that holds the lock, and keeps the sign-in', function (): void {
+    // Store a sign-in, hold the refresh lock for good, and let waits move the clock
+    app(RefreshTokens::class)->put('refresh-1');
+    expect(Cache::lock(bacLockName(), 300)->get())->toBeTrue();
+    Sleep::fake(syncWithCarbon: true);
+    Http::fake();
+    $start = now();
+
+    // Search
+    $thrown = null;
+    try {
+        app(Client::class)->searchMedia();
+    } catch (ServerUnavailable $serverUnavailable) {
+        $thrown = $serverUnavailable;
+    }
+
+    // Expect the busy error after about 10 seconds, no refresh sent, and the sign-in kept
+    $waited = $start->diffInMilliseconds(now());
+    expect($thrown?->getMessage())->toBe('Another request was still refreshing the Bynder sign-in after 10 seconds.')
+        ->and($waited)->toBeGreaterThanOrEqual(9500.0)->toBeLessThanOrEqual(10000.0)
+        ->and(bacRequests('/oauth2/token'))->toBe([])
+        ->and(app(RefreshTokens::class)->get())->toBe('refresh-1');
+});
+
+it('refreshes without a lock on a cache store that offers none', function (): void {
+    // A cache store that holds values but offers no locks
+    $store = new class implements Store
+    {
+        private ArrayStore $values;
+
+        public function __construct()
+        {
+            $this->values = new ArrayStore;
+        }
+
+        public function get($key): mixed
+        {
+            return $this->values->get($key);
+        }
+
+        public function many(array $keys): array
+        {
+            return $this->values->many($keys);
+        }
+
+        public function put($key, $value, $seconds): bool
+        {
+            return $this->values->put($key, $value, $seconds);
+        }
+
+        public function putMany(array $values, $seconds): bool
+        {
+            return $this->values->putMany($values, $seconds);
+        }
+
+        public function increment($key, $value = 1): int|bool
+        {
+            return $this->values->increment($key, $value);
+        }
+
+        public function decrement($key, $value = 1): int|bool
+        {
+            return $this->values->decrement($key, $value);
+        }
+
+        public function forever($key, $value): bool
+        {
+            return $this->values->forever($key, $value);
+        }
+
+        public function touch($key, $seconds): bool
+        {
+            return $this->values->touch($key, $seconds);
+        }
+
+        public function forget($key): bool
+        {
+            return $this->values->forget($key);
+        }
+
+        public function flush(): bool
+        {
+            return $this->values->flush();
+        }
+
+        public function getPrefix(): string
+        {
+            return '';
+        }
+    };
+    $cache = new Repository($store);
+    $configuration = Configuration::fromConfig();
+    $tokens = new RefreshTokens($cache, $configuration);
+    $tokens->put('refresh-1');
+    Http::fake([
+        bacTokenUrl() => Http::response(['access_token' => 'access-2', 'expires_in' => 3600]),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
+
+    // Search through a client on that store
+    (new Client($configuration, app(HttpFactory::class), $cache, app(WaitLimit::class), $tokens))->searchMedia();
+
+    // Expect the refresh made and its access token used
+    expect(bacRequests('/oauth2/token'))->toHaveCount(1)
+        ->and(bacRequests('/api/v4/media/')[0]->header('Authorization'))->toBe(['Bearer access-2']);
 });
 
 it('keeps the sign-in when the refresh fails for another reason', function (int $status, ?array $answer, string $class): void {
