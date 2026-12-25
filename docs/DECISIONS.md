@@ -95,3 +95,11 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** One 30-second cap everywhere: the sync would give up on limits Bynder clears in minutes. No cap: a web request could hang for minutes past the timeout.
 
 **Residual.** 30 seconds is the ticket's example, not a measured limit, and whether Bynder sends `Retry-After` on a 429 at all is not verified; only the 429 status is documented.
+
+## 2026-12-25: Alt text and credit get their own rules and a review flag (UAMS-Web/aether-bynder#9)
+
+- **Decided:** `alt` and `credit` are rules beside `mapping`, each a `field`, a `source` taken as finished and a `fallback` flagged for review. A field neither fills is left empty and flagged. The flag is a list under `bynder_review` in the asset's data, mirrored to an optional toggle named by `review_field`, and it clears when the asset is saved with other text in the field. The **Bynder** utility lists the flagged assets.
+- **Why:** the ticket asks for a flag on an existing blueprint field where there is one and a stored flag otherwise; keeping the stored list always, and mirroring it, gives the listing one place to read whatever the blueprint holds. "Fallback" is read as the source a site chose as second best, so it is named in the rule rather than inferred from which source filled the field.
+- **Rejected:** flagging only from `mapping` entries (no way to say which source was the fallback); a separate review store outside the asset (a second record to keep in step with the asset's own data).
+- **Defaults:** alt text has no source and falls back to the description, so every import is flagged until a portal names an alt-text metaproperty; credit comes from the copyright field with no fallback.
+

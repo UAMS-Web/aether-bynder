@@ -28,6 +28,16 @@ The add-on's settings, in `config/aether-bynder.php`. Each is read from an envir
 
 A source is `name`, `description`, `copyright`, `tags`, or `property:<name>` for a metaproperty; `php artisan aether-bynder:metaproperties` lists the portal's metaproperties by source with their options. An entry naming any other source is ignored with a warning in the log. Only a mapped field the blueprint has is written. A value an editor entered or cleared is kept: what the mapper wrote is recorded under `bynder_mapped`, and a field is written again only while it still holds that value, or while it is empty and was never written. A text, textarea or markdown field takes the values joined with a comma; a list or taggable field takes them as a list; an option field (select, checkboxes, radio, button group) takes the values matching an option's key or label, ignoring case, plus the rest for a select that allows custom values, and logs a notice for each value matching no option, leaving the field as it is when none match. A field of any other type is left as it is, with a notice.
 
+**Alt text and credit.** These settings are not environment variables either. Each rule names the asset field it fills, a `source` whose value is taken as finished, and a `fallback` whose value is written but flagged for review, each a source as `mapping` names them, or `null`.
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `alt` | `field`, `source` and `fallback`, or `null` | `alt` from no source, with `description` as the fallback | Fills the alt text, and flags a description used in its place. |
+| `credit` | `field`, `source` and `fallback`, or `null` | `credit` from `copyright`, with no fallback | Fills the credit. |
+| `review_field` | a toggle field's handle, or `null` | `null` | A toggle on the asset blueprint set on while the asset's alt text or credit needs review. |
+
+A field a rule fills is left out of `mapping`, so the rule decides it alone; set a rule to `null` to turn it off and leave the field to `mapping`, with nothing flagged. A value from the `fallback`, and a field that neither source fills, is flagged: the asset's data lists `alt`, `credit` or both under `bynder_review`, and the `review_field` toggle is set on where the blueprint has it. A value an editor entered or cleared is kept, as for `mapping`. Saving the asset with the field holding text other than what the add-on wrote clears its flag, and a later import that finds the `source` clears it too. The **Bynder** utility lists the imported assets that need review, with a link to each and what each needs.
+
 The **Bynder** utility in the Control Panel reports whether the connection is configured and lists each variable as set or not set, never its value. It links to the asset browser's test page, which searches Bynder by keyword, tags (separated by commas) and type, 24 assets a page, and lists the Bynder ids of the assets chosen; a failed search shows a message that names no setting, and the reason goes to the log as a warning.
 
 ## Example

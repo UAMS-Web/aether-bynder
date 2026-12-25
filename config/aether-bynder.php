@@ -84,4 +84,29 @@ return [
     // 'images' => ['creator' => 'property:photographer', 'title' => null],
     'container_mappings' => [],
 
+    // Alt text and credit, filled by their own rules rather than `mapping`.
+    // Each names the asset field it fills, a `source` whose value is taken as
+    // finished, and a `fallback` whose value is written but flagged for
+    // review; each source is named as in `mapping`, or null. A field neither
+    // fills is left empty and flagged. Set a rule to null to turn it off and
+    // leave the field to `mapping`. Flagged assets are listed in the Bynder
+    // utility, and a flag clears when an editor saves the field with another
+    // value. For alt text written in a metaproperty, for example:
+    // 'alt' => ['field' => 'alt', 'source' => 'property:alt_text', 'fallback' => 'description'],
+    'alt' => [
+        'field' => 'alt',
+        'source' => null,
+        'fallback' => 'description',
+    ],
+    'credit' => [
+        'field' => 'credit',
+        'source' => 'copyright',
+        'fallback' => null,
+    ],
+
+    // A toggle field on the asset blueprint set on while an imported asset's
+    // alt text or credit needs review, such as `needs_review`. Optional: the
+    // add-on keeps the flag in the asset's data either way.
+    'review_field' => null,
+
 ];

@@ -72,7 +72,7 @@ final class FieldMapping
      * @param  string  $source  The source.
      * @return bool True for an asset field or a named metaproperty.
      */
-    private static function isSource(string $source): bool
+    public static function isSource(string $source): bool
     {
         return in_array($source, ['name', 'description', 'copyright', 'tags'], true)
             || (str_starts_with($source, BynderMetadata::PROPERTY_PREFIX) && strlen($source) > strlen(BynderMetadata::PROPERTY_PREFIX));

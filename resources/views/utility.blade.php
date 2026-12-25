@@ -3,7 +3,8 @@
     environment variables are set. It is given each variable's name and
     whether it is set, never a value, so it cannot print a secret. For an
     authorization-code portal it shows whether someone has signed in, with a
-    link to sign in; it is never given a code or a token.
+    link to sign in; it is never given a code or a token. It lists the
+    imported assets whose alt text or credit needs review.
 --}}
 <div class="aether-bynder-utility">
     @if (is_array($signInResult) && is_string($signInResult['message'] ?? null))
@@ -51,4 +52,31 @@
     @endif
 
     <p><a href="{{ $browseUrl }}" data-browse-link>{{ __('Open the Bynder asset browser') }}</a></p>
+
+    <section data-review>
+        <h2>{{ __('Needs review') }}</h2>
+        @if ($review === [])
+            <p data-review-empty>{{ __('No imported asset needs its alt text or credit reviewed.') }}</p>
+        @else
+            <p>{{ __('These imported assets have alt text or credit that was filled from a fallback source, or left empty because Bynder had none. Saving the asset with your own text clears the flag.') }}</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">{{ __('Asset') }}</th>
+                        <th scope="col">{{ __('Container') }}</th>
+                        <th scope="col">{{ __('Needs review') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($review as $item)
+                        <tr data-review-item>
+                            <td><a href="{{ $item['url'] }}">{{ $item['path'] }}</a></td>
+                            <td>{{ $item['container'] }}</td>
+                            <td>{{ implode(', ', array_map(fn (string $kind): string => $kind === 'alt' ? __('Alt text') : __('Credit'), $item['review'])) }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        @endif
+    </section>
 </div>
