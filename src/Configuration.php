@@ -31,6 +31,7 @@ final readonly class Configuration
         'container' => 'BYNDER_CONTAINER',
         'folder' => 'BYNDER_FOLDER',
         'derivative' => 'BYNDER_DERIVATIVE',
+        'webhook_secret' => 'BYNDER_WEBHOOK_SECRET',
     ];
 
     /**

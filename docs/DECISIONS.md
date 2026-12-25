@@ -95,3 +95,11 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** One 30-second cap everywhere: the sync would give up on limits Bynder clears in minutes. No cap: a web request could hang for minutes past the timeout.
 
 **Residual.** 30 seconds is the ticket's example, not a measured limit, and whether Bynder sends `Retry-After` on a 429 at all is not verified; only the 429 status is documented.
+
+## 2026-12-25: A Bynder webhook is checked by a shared secret, and a sync never deletes (UAMS-Web/aether-bynder#12)
+
+- **Decided:** the webhook accepts a notice carrying `BYNDER_WEBHOOK_SECRET` in a header or the URL's `secret` parameter, compared in constant time, and refuses every notice while the secret is unset. A sync records a withdrawn or archived Bynder asset under `bynder_sync` and keeps the Statamic asset and its file.
+- **Why:** the ticket allows a signature or a shared secret; Bynder sends its webhooks through Amazon SNS, whose signature check means fetching and trusting a signing certificate from a URL the message names, which is more to get wrong than a secret the site sets on the subscription URL. Deleting a withdrawn asset would break every entry that uses it without an editor seeing why.
+- **Rejected:** verifying the SNS signature (more moving parts, and a fetch to a URL taken from the request); following an SNS subscription confirmation automatically (the add-on would fetch a URL from an unauthenticated part of the body).
+- **Residual:** the notice shape is read from Bynder's SNS documentation, not from a real portal; a notice naming the asset under another key answers HTTP 422 until the key is added.
+

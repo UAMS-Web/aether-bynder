@@ -48,6 +48,11 @@ return [
     // the original file is imported.
     'derivative' => env('BYNDER_DERIVATIVE'),
 
+    // The shared secret a Bynder change notice carries, in the
+    // `X-Bynder-Webhook-Secret` header or the `secret` query parameter of the
+    // webhook URL. Optional: without it the webhook refuses every notice.
+    'webhook_secret' => env('BYNDER_WEBHOOK_SECRET'),
+
     // How the OAuth client signs in when no permanent token is set:
     // `client_credentials` (the default) or `authorization_code`, for a portal
     // that allows only the authorization-code grant. With
@@ -59,6 +64,11 @@ return [
     // transient server answer (HTTP 500, 502, 503 or 504, or no connection)
     // before the client gives up. A whole number, 0 or more.
     'retries' => env('BYNDER_RETRIES', 3),
+
+    // When the scheduler runs `aether-bynder:sync`, as a cron expression;
+    // hourly unless set. Set it empty to leave the sync to the webhook and to
+    // runs by hand.
+    'sync_schedule' => env('BYNDER_SYNC_SCHEDULE', '0 * * * *'),
 
     // The first wait before a retry, in milliseconds. It doubles on each
     // further retry; a `Retry-After` header from Bynder takes its place. In a

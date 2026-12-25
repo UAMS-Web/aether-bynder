@@ -3,7 +3,8 @@
     environment variables are set. It is given each variable's name and
     whether it is set, never a value, so it cannot print a secret. For an
     authorization-code portal it shows whether someone has signed in, with a
-    link to sign in; it is never given a code or a token.
+    link to sign in; it is never given a code or a token. It lists each
+    imported asset's last sync with Bynder.
 --}}
 <div class="aether-bynder-utility">
     @if (is_array($signInResult) && is_string($signInResult['message'] ?? null))
@@ -51,4 +52,40 @@
     @endif
 
     <p><a href="{{ $browseUrl }}" data-browse-link>{{ __('Open the Bynder asset browser') }}</a></p>
+
+    <section data-sync>
+        <h2>{{ __('Sync') }}</h2>
+        @if ($synced === [])
+            <p data-sync-empty>{{ __('No asset has been imported from Bynder yet.') }}</p>
+        @else
+            <p>{{ __('Each imported asset, with when it was last brought up to date with Bynder and how. A withdrawn or archived asset is kept; replace or remove it yourself.') }}</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">{{ __('Asset') }}</th>
+                        <th scope="col">{{ __('Container') }}</th>
+                        <th scope="col">{{ __('Last synced') }}</th>
+                        <th scope="col">{{ __('Result') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($synced as $item)
+                        <tr data-sync-item data-sync-result="{{ $item['result'] ?? 'never' }}">
+                            <td><a href="{{ $item['url'] }}">{{ $item['path'] }}</a></td>
+                            <td>{{ $item['container'] }}</td>
+                            <td>{{ $item['synced_at'] ?? __('Never') }}</td>
+                            <td>{{ match ($item['result']) {
+                                'updated' => __('Updated'),
+                                'unchanged' => __('Unchanged'),
+                                'withdrawn' => __('Withdrawn in Bynder'),
+                                'archived' => __('Archived in Bynder'),
+                                'failed' => __('Failed; see the log'),
+                                default => __('Not synced yet'),
+                            } }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        @endif
+    </section>
 </div>
