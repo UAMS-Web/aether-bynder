@@ -104,6 +104,7 @@
                             <td>{{ $item['synced_at'] ?? __('Never') }}</td>
                             <td>{{ match ($item['result']) {
                                 'updated' => __('Updated'),
+                                'replaced' => __('Updated, with the new file from Bynder'),
                                 'unchanged' => __('Unchanged'),
                                 'withdrawn' => __('Withdrawn in Bynder'),
                                 'archived' => __('Archived in Bynder'),

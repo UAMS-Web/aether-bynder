@@ -8,15 +8,19 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Http\Client\Response;
+use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use League\Flysystem\FilesystemException;
 use Statamic\Assets\Asset;
 use Statamic\Assets\AssetContainer;
 use Statamic\Assets\AssetUploader;
 use Statamic\Assets\QueryBuilder;
+use Statamic\Assets\ReplacementFile;
 use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Filesystem\FlysystemAdapter;
 use Statamic\Rules\AllowedFile;
@@ -48,6 +52,11 @@ final readonly class AssetImporter
      * The asset data key that holds the Bynder id.
      */
     public const string ID_KEY = 'bynder_id';
+
+    /**
+     * The asset data key that holds the fingerprint of the file imported, so a sync can tell when Bynder replaced it.
+     */
+    public const string FILE_KEY = 'bynder_file';
 
     /**
      * How long, in seconds, the queued import may run: the five-minute download and the lock waits.
@@ -155,6 +164,118 @@ final readonly class AssetImporter
     }
 
     /**
+     * Replace an imported asset's file with the one Bynder serves now
+     * (UAMS-Web/aether-bynder#53), keeping the asset's path, id and data.
+     *
+     * The file downloads through the same checks as an import, to a temporary
+     * file, and is refused when Statamic would refuse it from an upload or
+     * when its type differs from the asset's. Only then is it written over
+     * the asset's file, through Statamic's `Asset::reupload`, so the asset's
+     * metadata is refreshed and `AssetReuploaded` fires. `reupload` ignores
+     * a failed write, so the file left on the disk is compared by size with
+     * the download, and a mismatch fails the replacement. The new file's
+     * fingerprint is set on the asset; the caller saves it.
+     *
+     * @param  Asset  $asset  The imported asset.
+     * @param  string  $bynderId  The Bynder asset's id.
+     *
+     * @throws ImportFailed When the file cannot be downloaded or written; the old file is left as it was.
+     * @throws BynderRequestFailed When Bynder cannot describe the asset; the old file is left as it was.
+     * @throws MissingConfiguration When the connection is not configured.
+     */
+    public function replaceFile(Asset $asset, string $bynderId): void
+    {
+        // Refuse a file Statamic could not write under the asset's path, comparing as `reupload` does, before downloading it
+        $source = $this->source->describe($bynderId);
+        /** @var string $current Statamic declares no return type for `extension`, which returns the path's extension. */
+        $current = $asset->extension();
+        if ($source->extension !== $current) {
+            throw ImportFailed::extensionChanged($bynderId, $current, $source->extension);
+        }
+
+        $download = $this->download($bynderId, $source);
+        try {
+            // Refuse a type Statamic would refuse from a Control Panel upload, as an import does
+            // @pest-mutate-ignore: TrueToFalse
+            $file = new UploadedFile($download, 'bynder.'.$source->extension, new MimeTypes()->guessMimeType($download), null, true);
+            if (Validator::make(['file' => $file], ['file' => [new AllowedFile]])->fails()) {
+                throw ImportFailed::notAllowed($bynderId, $source->extension);
+            }
+
+            $this->writeOver($asset, $bynderId, $download, $source->extension);
+        } finally {
+            if (is_file($download)) {
+                unlink($download);
+            }
+        }
+
+        // Record what the new file is told apart by, or forget the old file's fingerprint when there is nothing to record
+        if ($source->fingerprint === null) {
+            $asset->remove(self::FILE_KEY);
+        } else {
+            $asset->set(self::FILE_KEY, $source->fingerprint);
+        }
+    }
+
+    /**
+     * Write a downloaded file over an asset's file through `Asset::reupload`,
+     * staging it on the uploads disk, where `reupload` reads a replacement
+     * from, and removing the staged copy whatever happens.
+     *
+     * A disk reports a failed write as false unless it is set to throw, and
+     * `reupload` ignores that answer, so the file left under the asset's
+     * path is compared by size with the download.
+     *
+     * @param  Asset  $asset  The asset.
+     * @param  string  $bynderId  The Bynder asset's id, named in a failure.
+     * @param  string  $download  The downloaded file's path.
+     * @param  string  $extension  The file's extension.
+     *
+     * @throws ImportFailed When the file cannot be staged or written, or a disk fails.
+     */
+    private function writeOver(Asset $asset, string $bynderId, string $download, string $extension): void
+    {
+        // Name the staged copy, so it can be removed whatever happens to it
+        $name = Str::uuid()->toString().'.'.$extension;
+        $staged = 'aether-bynder/'.$name;
+        try {
+            $uploads = Storage::disk(self::uploadsDisk());
+        } catch (FilesystemException) {
+            throw ImportFailed::notWritten($bynderId);
+        }
+
+        try {
+            // Stage the file, failing on a write the disk reports as false
+            if ($uploads->putFileAs('aether-bynder', new File($download), $name) === false) {
+                throw ImportFailed::notWritten($bynderId);
+            }
+
+            // Write it over the asset's file, and check that the file there now is the download
+            $asset->reupload(new ReplacementFile($staged));
+            if (self::assetDisk($asset)->size($asset->path()) !== filesize($download)) {
+                throw ImportFailed::notWritten($bynderId);
+            }
+        } catch (FilesystemException) {
+            // A disk set to throw, or one that cannot report the size, fails the same way
+            throw ImportFailed::notWritten($bynderId);
+        } finally {
+            $uploads->delete($staged);
+        }
+    }
+
+    /**
+     * The disk Statamic reads a replacement file from.
+     *
+     * @return string The disk's name.
+     */
+    private static function uploadsDisk(): string
+    {
+        $disk = config('statamic.system.file_uploads_disk', 'local');
+
+        return is_string($disk) ? $disk : 'local';
+    }
+
+    /**
      * Import into a container, holding the id's lock.
      *
      * @param  AssetContainer  $container  The container.
@@ -220,6 +341,9 @@ final readonly class AssetImporter
             $path = $this->freePath($container, $bynderId, $source);
             $asset = $container->makeAsset($path);
             $asset->set(self::ID_KEY, $bynderId);
+            if ($source->fingerprint !== null) {
+                $asset->set(self::FILE_KEY, $source->fingerprint);
+            }
 
             // Fill the blueprint fields the container's mapping names, leaving the alt text and credit to their own rules, before the one save
             $mapping = array_diff_key(FieldMapping::forContainer($container->handle()), array_flip(AltAndCredit::fields()));
@@ -507,6 +631,20 @@ final readonly class AssetImporter
     {
         /** @var FlysystemAdapter $disk Statamic's fluent getter declares no return type; a saved container always has a disk. */
         $disk = $container->disk();
+
+        return $disk;
+    }
+
+    /**
+     * The disk an asset's file is on.
+     *
+     * @param  Asset  $asset  The asset.
+     * @return FlysystemAdapter The disk.
+     */
+    private static function assetDisk(Asset $asset): FlysystemAdapter
+    {
+        /** @var FlysystemAdapter $disk Statamic's `Asset::disk` declares no return type; it is the container's disk. */
+        $disk = $asset->disk();
 
         return $disk;
     }
