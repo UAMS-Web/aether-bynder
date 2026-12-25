@@ -76,10 +76,12 @@ final readonly class Client
     private const int REFRESH_LOCK_WAIT = 10;
 
     /**
-     * How long, in seconds, a refresh holds its lock at most, so a request
-     * that dies mid-refresh leaves no lock behind for long.
+     * How long, in seconds, a refresh holds its lock at most: longer than
+     * two token requests at the HTTP client's default 30-second timeout, so
+     * the lock outlasts a slow refresh, and short enough that a request that
+     * dies mid-refresh leaves no lock behind for long.
      */
-    private const int REFRESH_LOCK_TTL = 30;
+    private const int REFRESH_LOCK_TTL = 90;
 
     /**
      * How many seconds before its expiry a cached token is dropped.
@@ -324,8 +326,9 @@ final readonly class Client
         while (true) {
             // Send the request, treating a failed connection like a transient answer
             try {
+                $token = $this->token();
                 $response = $this->http->baseUrl($this->configuration->baseUrl())
-                    ->withToken($this->token())
+                    ->withToken($token)
                     ->acceptJson()
                     ->get($path, $query);
             } catch (ConnectionException) {
@@ -347,7 +350,11 @@ final readonly class Client
 
             // Refresh an OAuth token once when Bynder refuses it
             if ($status === 401 && ! $refreshed && ! $this->configuration->usesPermanentToken()) {
-                $this->cache->forget($this->tokenKey());
+                // Drop the refused token, but not a newer one another request cached meanwhile
+                if ($this->cache->get($this->tokenKey()) === $token) {
+                    $this->cache->forget($this->tokenKey());
+                }
+
                 $refreshed = true;
 
                 continue;
@@ -481,8 +488,8 @@ final readonly class Client
      * a refresh token another request stored after it read its own.
      *
      * The lock is taken on the cache store that holds the tokens. A store
-     * that offers no locks (every store Laravel ships offers them) refreshes
-     * without one.
+     * that offers no locks (of those Laravel ships, `apc`, `session` and
+     * `storage`) refreshes without one.
      *
      * @return string The access token.
      *

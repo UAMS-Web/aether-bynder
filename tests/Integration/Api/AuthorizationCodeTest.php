@@ -552,17 +552,17 @@ it('refreshes with the sign-in a refresh under way stored when the access token 
         ->and(app(RefreshTokens::class)->get())->toBe('refresh-2');
 });
 
-it('holds the refresh lock while it refreshes, for at most 30 seconds, and lets go after', function (): void {
+it('holds the refresh lock while it refreshes, for at most 90 seconds', function (): void {
     // Store a sign-in, and look at the lock while the refresh is sent
     app(RefreshTokens::class)->put('refresh-1');
     $held = [];
     Http::fake([
         bacTokenUrl() => function () use (&$held) {
-            // Taken now, and lapsed only after its 30 seconds
+            // Taken now, and lapsed only once its 90 seconds are up
             $held[] = Cache::lock(bacLockName(), 1)->get();
-            test()->travel(29)->seconds();
+            test()->travel(89)->seconds();
             $held[] = Cache::lock(bacLockName(), 1)->get();
-            test()->travel(2)->seconds();
+            test()->travel(1)->seconds();
             $probe = Cache::lock(bacLockName(), 1);
             $held[] = $probe->get();
             $probe->release();
@@ -575,22 +575,57 @@ it('holds the refresh lock while it refreshes, for at most 30 seconds, and lets 
     // Search
     app(Client::class)->searchMedia();
 
-    // Expect the lock held through the refresh until it lapsed, and free afterwards
-    $after = Cache::lock(bacLockName(), 1);
-    expect($held)->toBe([false, false, true])
-        ->and($after->get())->toBeTrue();
+    // Expect the lock held through the refresh until it lapsed
+    expect($held)->toBe([false, false, true]);
 });
 
-it('lets go of the refresh lock when the refresh is refused', function (): void {
-    // Store a sign-in, and refuse the refresh
+it('lets go of the refresh lock once the refresh is done', function (int $status, array $answer): void {
+    // Store a sign-in, and answer the refresh
     app(RefreshTokens::class)->put('refresh-1');
-    Http::fake([bacTokenUrl() => Http::response(['error' => 'invalid_grant'], 400)]);
+    Http::fake([
+        bacTokenUrl() => Http::response($answer, $status),
+        'portal.example.test/api/v4/media/*' => Http::response(bacNoMedia()),
+    ]);
 
-    // Search, which asks for a new sign-in
-    expect(fn () => app(Client::class)->searchMedia())->toThrow(AuthenticationFailed::class);
+    // Search, which succeeds or asks for a new sign-in
+    try {
+        app(Client::class)->searchMedia();
+    } catch (AuthenticationFailed) {
+        // The refused refresh
+    }
 
-    // Expect the lock free
+    // Expect the lock free at once
     expect(Cache::lock(bacLockName(), 1)->get())->toBeTrue();
+})->with([
+    'a refresh that succeeds' => [200, ['access_token' => 'access-2', 'expires_in' => 3600]],
+    'a refused refresh' => [400, ['error' => 'invalid_grant']],
+]);
+
+it('keeps an access token another request cached while Bynder refused the one this request sent', function (): void {
+    // Store a sign-in and a cached access token that Bynder will refuse
+    app(RefreshTokens::class)->put('refresh-1');
+    Cache::put(bacTokenKey(), 'access-1', 600);
+    Http::fake([
+        bacTokenUrl() => Http::response(['access_token' => 'access-3', 'expires_in' => 3600]),
+        'portal.example.test/api/v4/media/*' => function (Request $request) {
+            // The first search is refused after another request has refreshed and cached a newer token
+            if ($request->header('Authorization') === ['Bearer access-1']) {
+                Cache::put(bacTokenKey(), 'access-2', 600);
+
+                return Http::response(['error' => 'expired'], 401);
+            }
+
+            return Http::response(bacNoMedia());
+        },
+    ]);
+
+    // Search
+    app(Client::class)->searchMedia();
+
+    // Expect no refresh, and the search sent again with the newer token, which stays cached
+    expect(bacRequests('/oauth2/token'))->toBe([])
+        ->and(bacRequests('/api/v4/media/')[1]->header('Authorization'))->toBe(['Bearer access-2'])
+        ->and(Cache::get(bacTokenKey()))->toBe('access-2');
 });
 
 it('gives up after waiting 10 seconds for a refresh that holds the lock, and keeps the sign-in', function (): void {
