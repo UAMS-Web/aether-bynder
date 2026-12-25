@@ -96,13 +96,6 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 
 **Residual.** 30 seconds is the ticket's example, not a measured limit, and whether Bynder sends `Retry-After` on a 429 at all is not verified; only the 429 status is documented.
 
-## 2026-12-25: A Bynder webhook is checked by a shared secret, and a sync never deletes (UAMS-Web/aether-bynder#12)
-
-- **Decided:** the webhook accepts a notice carrying `BYNDER_WEBHOOK_SECRET` in a header or the URL's `secret` parameter, compared in constant time, and refuses every notice while the secret is unset. A sync records a withdrawn or archived Bynder asset under `bynder_sync` and keeps the Statamic asset and its file.
-- **Why:** the ticket allows a signature or a shared secret; Bynder sends its webhooks through Amazon SNS, whose signature check means fetching and trusting a signing certificate from a URL the message names, which is more to get wrong than a secret the site sets on the subscription URL. Deleting a withdrawn asset would break every entry that uses it without an editor seeing why.
-- **Rejected:** verifying the SNS signature (more moving parts, and a fetch to a URL taken from the request); following an SNS subscription confirmation automatically (the add-on would fetch a URL from an unauthenticated part of the body).
-- **Residual:** the notice shape is read from Bynder's SNS documentation, not from a real portal; a notice naming the asset under another key answers HTTP 422 until the key is added.
-
 ## 2026-12-24: An import downloads only from public addresses, with no host list (UAMS-Web/aether-bynder#36)
 
 **Decision.** An import's download, and each of up to five redirects it follows, is checked by where its host resolves, not by its name: the host is looked up (IPv4), the download is refused with `ImportFailed` when any address is loopback, private, link-local, shared or otherwise reserved (PHP's `FILTER_FLAG_GLOBAL_RANGE`, plus the NAT64 prefixes it counts as global), when the host does not resolve, or when the location is not HTTP or HTTPS with an ASCII host (cURL would look up a non-ASCII host under its punycode name, not the name checked), and the request is pinned with `CURLOPT_RESOLVE` to the address that was checked. Redirects are followed by the importer, one at a time, rather than by Guzzle. There is no host list and no new setting.
@@ -112,3 +105,10 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** An allowlist of host names (the portal plus measured Bynder and S3 hosts): it needs a real-portal measurement first and breaks when Bynder changes CDN. Both together: the allowlist's costs for no gain over the address check against the stated risk.
 
 **Residual.** A Bynder host that resolved to an address that looks private, or only to IPv6, would be refused, naming the host. The pin holds only where cURL connects directly: a proxy from the environment (`HTTPS_PROXY`, or `HTTP_PROXY` in the console) looks the host up itself, and without `ext-curl` Guzzle's stream handler ignores the pin; in both cases the address check still runs, but the gap between check and connection is open. Each of up to six requests may take the five-minute download timeout. Whether originals and derivatives from a real portal still import is checked against a real portal separately.
+
+## 2026-12-25: A Bynder webhook is checked by a shared secret, and a sync never deletes (UAMS-Web/aether-bynder#12)
+
+- **Decided:** the webhook accepts a notice carrying `BYNDER_WEBHOOK_SECRET` in a header or the URL's `secret` parameter, compared in constant time, and refuses every notice while the secret is unset. A sync records a withdrawn or archived Bynder asset under `bynder_sync` and keeps the Statamic asset and its file.
+- **Why:** the ticket allows a signature or a shared secret; Bynder sends its webhooks through Amazon SNS, whose signature check means fetching and trusting a signing certificate from a URL the message names, which is more to get wrong than a secret the site sets on the subscription URL. Deleting a withdrawn asset would break every entry that uses it without an editor seeing why.
+- **Rejected:** verifying the SNS signature (more moving parts, and a fetch to a URL taken from the request); following an SNS subscription confirmation automatically (the add-on would fetch a URL from an unauthenticated part of the body).
+- **Residual:** the notice shape is read from Bynder's SNS documentation, not from a real portal; a notice naming the asset under another key answers HTTP 422 until the key is added.
