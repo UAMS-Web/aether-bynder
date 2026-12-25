@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\Bynder;
 
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Event;
+use Statamic\Events\AssetSaving;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\Bynder\Api\Client;
@@ -17,6 +19,7 @@ use UAMSWeb\Aether\Bynder\Import\BynderSource;
 use UAMSWeb\Aether\Bynder\Import\DnsHostResolver;
 use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
+use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 
 /**
  * Service provider for the add-on.
@@ -84,6 +87,9 @@ class ServiceProvider extends AddonServiceProvider
         // List the portal's metaproperties, to help write a mapping
         $this->commands([ListMetaproperties::class]);
 
+        // Clear an alt text or credit review flag once an editor replaces the value it was raised for
+        Event::listen(AssetSaving::class, AltAndCredit::whenSaving(...));
+
         // Register the utility when Statamic boots its utilities
         Utility::extend(function (): void {
             // Describe and render the utility, one call each, since the fluent setters return mixed.
@@ -108,6 +114,12 @@ class ServiceProvider extends AddonServiceProvider
                     'browseUrl' => cp_route('utilities.bynder.browse'),
                     'signIn' => $signIn,
                     'signInResult' => session(SignInController::RESULT_KEY),
+                    'review' => array_map(static fn (array $item): array => [
+                        'path' => $item['asset']->path(),
+                        'container' => $item['asset']->container()->title(),
+                        'url' => $item['asset']->editUrl(),
+                        'review' => $item['review'],
+                    ], AltAndCredit::pending()),
                 ];
             });
 
