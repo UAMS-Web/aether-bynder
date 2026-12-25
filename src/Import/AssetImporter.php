@@ -36,7 +36,9 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * mapping names filled from Bynder's metadata (UAMS-Web/aether-bynder#8).
  * A Bynder asset already imported into the container is returned rather than imported again, and one import of an id
  * runs at a time, held apart by a lock in the default cache store. The file downloads to a temporary file first, so a failed
- * download leaves no asset behind.
+ * download leaves no asset behind. The download, and each redirect it follows, reaches only a public address: its host is
+ * resolved, refused when any address it resolves to is loopback, private, link-local or reserved, and the request is pinned
+ * to the address checked (UAMS-Web/aether-bynder#36).
  */
 final readonly class AssetImporter
 {
@@ -62,6 +64,11 @@ final readonly class AssetImporter
     public const int DOWNLOAD_TIMEOUT = 300;
 
     /**
+     * How many redirects a download follows, as Laravel's HTTP client does by default.
+     */
+    private const int MAX_REDIRECTS = 5;
+
+    /**
      * How many numbered names are tried before a folder counts as full.
      */
     private const int MAX_NAMES = 100;
@@ -71,6 +78,7 @@ final readonly class AssetImporter
      * @param  Configuration  $configuration  The add-on's settings.
      * @param  Http  $http  The HTTP client factory the file downloads through.
      * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
+     * @param  HostResolver  $resolver  Looks up where a download would connect.
      * @param  ?string  $temporaryDirectory  Where a download is kept until it is saved; the system's temporary directory when null.
      * @param  int  $lockWait  How long, in seconds, an import waits for another import of the same id.
      */
@@ -79,6 +87,7 @@ final readonly class AssetImporter
         private Configuration $configuration,
         private Http $http,
         private MetadataMapper $mapper,
+        private HostResolver $resolver,
         private ?string $temporaryDirectory = null,
         private int $lockWait = 30,
     ) {}
@@ -264,13 +273,27 @@ final readonly class AssetImporter
         // @pest-mutate-ignore: RemoveStringCast
         $path = (string) tempnam($this->temporaryDirectory ?? sys_get_temp_dir(), 'bynder-import-');
         $response = null;
+        $url = $source->url;
         try {
-            $response = $this->http->timeout(self::DOWNLOAD_TIMEOUT)->sink($path)->get($source->url);
+            // Follow redirects one at a time, so each one's host is checked before it is reached
+            for ($redirects = 0; ; $redirects++) {
+                $response = $this->http->timeout(self::DOWNLOAD_TIMEOUT)
+                    ->withoutRedirecting()
+                    ->withOptions(['curl' => $this->pin($bynderId, $url)])
+                    ->sink($path)
+                    ->get($url);
+                $location = $response->header('Location');
+                if (! $response->redirect() || $location === '' || $redirects >= self::MAX_REDIRECTS) {
+                    break;
+                }
+
+                $url = self::follow($url, $location);
+            }
         } catch (ConnectionException $connectionException) {
             // Log the cause, without the signed URL
             Log::warning('The file of a Bynder asset could not be downloaded.', [
                 'bynder_id' => $bynderId,
-                'host' => parse_url($source->url, PHP_URL_HOST),
+                'host' => parse_url($url, PHP_URL_HOST),
                 'error' => preg_replace('~https?://\S+~', '[url]', $connectionException->getMessage()),
             ]);
         } finally {
@@ -285,6 +308,100 @@ final readonly class AssetImporter
         }
 
         return $path;
+    }
+
+    /**
+     * The cURL options that pin a download to a public address its host
+     * resolves to, after checking every address the host resolves to.
+     *
+     * An IP address in the URL is checked as it is and needs no pin.
+     *
+     * @param  string  $bynderId  The Bynder asset's id, named in a refusal.
+     * @param  string  $url  The URL about to be requested.
+     * @return array<int, list<string>> The options: `CURLOPT_RESOLVE` for a host name, none for an IP address.
+     *
+     * @throws ImportFailed When the host is not a public address, or does not resolve.
+     */
+    private function pin(string $bynderId, string $url): array
+    {
+        // Only HTTP and HTTPS URLs with a host are fetched
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            throw ImportFailed::refusedHost($bynderId, $host === '' ? $url : $host);
+        }
+
+        // Check an IP address as it is
+        $literal = trim($host, '[]');
+        if (filter_var($literal, FILTER_VALIDATE_IP) !== false) {
+            if (! self::isPublic($literal)) {
+                throw ImportFailed::refusedHost($bynderId, $host);
+            }
+
+            return [];
+        }
+
+        // Resolve a name, and refuse it when any address it resolves to is not public
+        $addresses = $this->resolver->addresses($host);
+        if ($addresses === []) {
+            throw ImportFailed::unresolvedHost($bynderId, $host);
+        }
+
+        foreach ($addresses as $address) {
+            if (! self::isPublic($address)) {
+                throw ImportFailed::refusedHost($bynderId, $host);
+            }
+        }
+
+        // Connect to the first address checked
+        $port = parse_url($url, PHP_URL_PORT);
+        $port = is_int($port) ? $port : ($scheme === 'https' ? 443 : 80);
+
+        return [CURLOPT_RESOLVE => ["{$host}:{$port}:{$addresses[0]}"]];
+    }
+
+    /**
+     * Whether an IP address is a public one: not loopback, private,
+     * link-local, shared, documentation or otherwise reserved.
+     *
+     * @param  string  $address  The IP address.
+     * @return bool True for a public address.
+     */
+    private static function isPublic(string $address): bool
+    {
+        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false;
+    }
+
+    /**
+     * The URL a redirect leads to, its `Location` resolved against the URL that answered with it.
+     *
+     * @param  string  $from  The URL that answered with the redirect.
+     * @param  string  $location  The `Location` header.
+     * @return string The absolute URL to request next.
+     */
+    private static function follow(string $from, string $location): string
+    {
+        // An absolute location stands as it is
+        if (parse_url($location, PHP_URL_SCHEME) !== null) {
+            return $location;
+        }
+
+        // A scheme-relative location takes the scheme of the URL it came from
+        $scheme = (string) parse_url($from, PHP_URL_SCHEME);
+        if (str_starts_with($location, '//')) {
+            return "{$scheme}:{$location}";
+        }
+
+        // Anything else resolves against the origin, and a relative path against the directory of the path
+        $port = parse_url($from, PHP_URL_PORT);
+        $origin = $scheme.'://'.parse_url($from, PHP_URL_HOST).(is_int($port) ? ":{$port}" : '');
+        if (str_starts_with($location, '/')) {
+            return $origin.$location;
+        }
+
+        $path = (string) parse_url($from, PHP_URL_PATH);
+
+        return $origin.substr($path, 0, (int) strrpos($path, '/')).'/'.$location;
     }
 
     /**

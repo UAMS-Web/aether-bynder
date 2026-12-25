@@ -96,6 +96,32 @@ final class ImportFailed extends RuntimeException
     }
 
     /**
+     * Build the exception for a download, or a redirect of one, to a host
+     * that is not a public address (UAMS-Web/aether-bynder#36).
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @param  string  $host  The host the download would have reached.
+     * @return self The exception.
+     */
+    public static function refusedHost(string $bynderId, string $host): self
+    {
+        return new self("The file of the Bynder asset {$bynderId} is served from {$host}, which is not a public address, so it was not downloaded. Nothing was saved.");
+    }
+
+    /**
+     * Build the exception for a download, or a redirect of one, to a host
+     * name that does not resolve.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @param  string  $host  The host the download would have reached.
+     * @return self The exception.
+     */
+    public static function unresolvedHost(string $bynderId, string $host): self
+    {
+        return new self("The file of the Bynder asset {$bynderId} is served from {$host}, which could not be resolved. Nothing was saved.");
+    }
+
+    /**
      * Build the exception for an upload a listener refused.
      *
      * @param  string  $bynderId  The Bynder asset's id.

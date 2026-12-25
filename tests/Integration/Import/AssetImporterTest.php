@@ -24,10 +24,12 @@ use Statamic\Stache\Stores\Store;
 use Symfony\Component\Yaml\Yaml;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportFailed;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 use UAMSWeb\Aether\Bynder\Import\SourceFile;
 use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
+use UAMSWeb\Aether\Bynder\Tests\Fixtures\FixedHostResolver;
 
 /**
  * The importer copies a Bynder asset's file into the configured container
@@ -44,6 +46,9 @@ beforeEach(function (): void {
     Sleep::fake(syncWithCarbon: true);
     config()->set('cache.default', 'array');
     Cache::flush();
+
+    // Resolve every download host to a public address, without a DNS lookup
+    app()->instance(HostResolver::class, new FixedHostResolver);
 
     // Give this test its own container store, disk and temporary directory
     $root = sys_get_temp_dir().'/aether-bynder-import-'.uniqid('', true);
@@ -167,7 +172,7 @@ function bimImage(): string
  *
  * @param  array<string, mixed>  $media  Fields to change in the asset.
  * @param  string  $download  The download location Bynder gives.
- * @param  mixed  $file  The file's answer: a fake response, or null for the image.
+ * @param  mixed  $file  The file's answer: a fake response, a closure given the request and its options, or null for the image.
  */
 function bimFakeBynder(array $media = [], string $download = 'https://files.example.test/originals/Campus%20aerial.PDF?signature=abc', mixed $file = null): void
 {
@@ -176,7 +181,7 @@ function bimFakeBynder(array $media = [], string $download = 'https://files.exam
     $asset = array_replace(is_array($decoded) ? $decoded : [], $media);
 
     // Answer each URL by its path
-    Http::fake(static function (Request $request) use ($asset, $download, $file) {
+    Http::fake(static function (Request $request, array $options) use ($asset, $download, $file) {
         $url = $request->url();
         if (str_contains($url, '/download/')) {
             return Http::response(['s3_file' => $download]);
@@ -187,11 +192,24 @@ function bimFakeBynder(array $media = [], string $download = 'https://files.exam
         }
 
         if ($file instanceof Closure) {
-            return $file($request);
+            return $file($request, $options);
         }
 
         return $file ?? Http::response(bimImage());
     });
+}
+
+/**
+ * The hosts a request was pinned to, read from its cURL options.
+ *
+ * @param  array<mixed>  $options  The request's options.
+ * @return mixed The `CURLOPT_RESOLVE` entries, or null when there are none.
+ */
+function bimPin(array $options): mixed
+{
+    $curl = $options['curl'] ?? null;
+
+    return is_array($curl) ? ($curl[CURLOPT_RESOLVE] ?? null) : null;
 }
 
 /**
@@ -713,5 +731,180 @@ it('downloads into the temporary directory it is given', function (): void {
 
     // Expect one download there then, and none now
     expect($during)->toHaveCount(1)
+        ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('downloads from a host that resolves only to public addresses, connecting to the address it checked', function (): void {
+    // Resolve the file's host to two public addresses, and record the cURL options its request is sent with
+    $resolver = new FixedHostResolver(['files.example.test' => ['151.101.1.1', '151.101.65.1']]);
+    app()->instance(HostResolver::class, $resolver);
+    $pins = [];
+    bimFakeBynder(download: 'https://files.example.test/o/campus.pdf', file: static function (Request $request, array $options) use (&$pins) {
+        $pins[] = bimPin($options);
+
+        return Http::response(bimImage());
+    });
+
+    // Import
+    $result = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the file saved, its host looked up once, and the request pinned to the first address on the URL's port
+    expect($result->asset->path())->toBe('bynder/campus-aerial.pdf')
+        ->and($resolver->asked)->toBe(['files.example.test'])
+        ->and($pins)->toBe([['files.example.test:443:151.101.1.1']]);
+});
+
+it('pins a plain HTTP download, and one on its own port, to that port', function (string $download, string $pin): void {
+    // Record the cURL options the file's request is sent with
+    $pins = [];
+    bimFakeBynder(download: $download, file: static function (Request $request, array $options) use (&$pins) {
+        $pins[] = bimPin($options);
+
+        return Http::response(bimImage());
+    });
+
+    // Import
+    bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the pin on the port the URL reaches
+    expect($pins)->toBe([[$pin]]);
+})->with([
+    'plain HTTP' => ['http://files.example.test/o/campus.pdf', 'files.example.test:80:151.101.1.1'],
+    'its own port' => ['https://files.example.test:8443/o/campus.pdf', 'files.example.test:8443:151.101.1.1'],
+]);
+
+it('refuses a host that resolves to an address that is not public, and downloads and saves nothing', function (string ...$addresses): void {
+    // Resolve the file's host to the addresses
+    app()->instance(HostResolver::class, new FixedHostResolver(['files.example.test' => $addresses]));
+    bimFakeBynder();
+
+    // Expect the refusal naming the host, no request for the file, and nothing left anywhere
+    $thrown = bimThrown();
+    expect($thrown)->toBeInstanceOf(ImportFailed::class)
+        ->and($thrown?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is served from files.example.test, which is not a public address, so it was not downloaded. Nothing was saved.')
+        ->and(bimRequests('files.example.test'))->toHaveCount(0)
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+})->with([
+    'loopback' => ['127.0.0.1'],
+    'private' => ['10.1.2.3'],
+    'link-local, the cloud metadata address' => ['169.254.169.254'],
+    'shared address space' => ['100.64.0.1'],
+    'unspecified' => ['0.0.0.0'],
+    'IPv6 loopback' => ['::1'],
+    'IPv6 unique local' => ['fd00::1'],
+    'a public address beside a private one' => ['151.101.1.1', '192.168.1.10'],
+]);
+
+it('refuses an IP address in the URL that is not public, without looking it up', function (string $download, string $host): void {
+    // Record lookups, and give the address as the download location
+    $resolver = new FixedHostResolver;
+    app()->instance(HostResolver::class, $resolver);
+    bimFakeBynder(download: $download);
+
+    // Expect the refusal naming the address, no lookup, and no request for the file
+    expect(bimThrown()?->getMessage())->toBe("The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is served from {$host}, which is not a public address, so it was not downloaded. Nothing was saved.")
+        ->and($resolver->asked)->toBe([])
+        ->and(bimRequests($host))->toHaveCount(0)
+        ->and(bimFiles())->toBe([]);
+})->with([
+    'the cloud metadata address' => ['http://169.254.169.254/latest/campus.pdf', '169.254.169.254'],
+    'IPv6 loopback' => ['http://[::1]/campus.pdf', '[::1]'],
+]);
+
+it('downloads from a public IP address in the URL as it is, without a lookup or a pin', function (): void {
+    // Record lookups and the cURL options the file's request is sent with
+    $resolver = new FixedHostResolver;
+    app()->instance(HostResolver::class, $resolver);
+    $pins = [];
+    bimFakeBynder(download: 'https://151.101.1.1/o/campus.pdf', file: static function (Request $request, array $options) use (&$pins) {
+        $pins[] = $options['curl'] ?? null;
+
+        return Http::response(bimImage());
+    });
+
+    // Import
+    $result = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the file saved with no lookup and no pin
+    expect($result->asset->path())->toBe('bynder/campus-aerial.pdf')
+        ->and($resolver->asked)->toBe([])
+        ->and($pins)->toBe([[]]);
+});
+
+it('refuses a host that does not resolve, and saves nothing', function (): void {
+    // Resolve the file's host to nothing
+    app()->instance(HostResolver::class, new FixedHostResolver(['files.example.test' => []]));
+    bimFakeBynder();
+
+    // Expect the refusal naming the host, and no request for the file
+    expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is served from files.example.test, which could not be resolved. Nothing was saved.')
+        ->and(bimRequests('files.example.test'))->toHaveCount(0)
+        ->and(bimFiles())->toBe([]);
+});
+
+it('follows a redirect to a public host, checking and pinning it too', function (string $location, string $next): void {
+    // Redirect the file once, and record each request's pin
+    $resolver = new FixedHostResolver(['cdn.example.test' => ['151.101.65.1']]);
+    app()->instance(HostResolver::class, $resolver);
+    $seen = [];
+    bimFakeBynder(download: 'https://files.example.test/o/campus.pdf?signature=abc', file: static function (Request $request, array $options) use (&$seen, $location) {
+        $seen[] = [$request->url(), bimPin($options)];
+
+        return count($seen) === 1 ? Http::response('', 302, ['Location' => $location]) : Http::response(bimImage());
+    });
+
+    // Import
+    $result = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001');
+
+    // Expect the file saved from where the redirect led, both hops pinned
+    expect($result->asset->path())->toBe('bynder/campus-aerial.pdf')
+        ->and(array_column($seen, 0))->toBe(['https://files.example.test/o/campus.pdf?signature=abc', $next])
+        ->and($seen[1][1])->toBe([str_contains($next, 'cdn.') ? 'cdn.example.test:443:151.101.65.1' : 'files.example.test:443:151.101.1.1'])
+        ->and(bimTemporaryFiles())->toBe([]);
+})->with([
+    'another host' => ['https://cdn.example.test/x/campus.pdf', 'https://cdn.example.test/x/campus.pdf'],
+    'scheme-relative' => ['//cdn.example.test/x/campus.pdf', 'https://cdn.example.test/x/campus.pdf'],
+    'an absolute path' => ['/x/campus.pdf', 'https://files.example.test/x/campus.pdf'],
+    'a relative path' => ['next/campus.pdf', 'https://files.example.test/o/next/campus.pdf'],
+]);
+
+it('refuses a redirect to a host that is not public, and leaves nothing behind', function (string $location, string $host): void {
+    // Redirect the file to an internal host
+    app()->instance(HostResolver::class, new FixedHostResolver(['internal.example.test' => ['10.0.0.8']]));
+    bimFakeBynder(file: static fn (): mixed => Http::response('moved', 302, ['Location' => $location]));
+
+    // Expect the refusal naming the host, only the first hop requested, and nothing left anywhere
+    expect(bimThrown()?->getMessage())->toBe("The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is served from {$host}, which is not a public address, so it was not downloaded. Nothing was saved.")
+        ->and(bimRequests('files.example.test'))->toHaveCount(1)
+        ->and(bimRequests('internal.example.test'))->toHaveCount(0)
+        ->and(bimRequests('169.254.169.254'))->toHaveCount(0)
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([])
+        ->and(AssetImporter::existing(bimContainer(), 'A1B2C3D4-0000-4000-8000-000000000001'))->toBeNull();
+})->with([
+    'a name resolving to a private address' => ['https://internal.example.test/campus.pdf', 'internal.example.test'],
+    'the cloud metadata address' => ['http://169.254.169.254/latest/meta-data/', '169.254.169.254'],
+    'a scheme other than HTTP' => ['file:///etc/passwd', 'file:///etc/passwd'],
+]);
+
+it('stops after five redirects, and saves nothing', function (): void {
+    // Redirect the file to itself every time
+    bimFakeBynder(file: static fn (): mixed => Http::response('', 302, ['Location' => '/o/again.pdf']));
+
+    // Expect the first request and five redirects, then the failure naming the redirect, and nothing left
+    expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 could not be downloaded (HTTP 302). Nothing was saved.')
+        ->and(bimRequests('files.example.test'))->toHaveCount(6)
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('treats a redirect with no location as the answer, and saves nothing', function (): void {
+    // Answer the file with a redirect that names nowhere
+    bimFakeBynder(file: Http::response('', 302));
+
+    // Expect one request and the failure naming the redirect
+    expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 could not be downloaded (HTTP 302). Nothing was saved.')
+        ->and(bimRequests('files.example.test'))->toHaveCount(1)
         ->and(bimTemporaryFiles())->toBe([]);
 });
