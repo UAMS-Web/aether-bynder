@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\PendingCommand;
 use Psr\Http\Message\StreamInterface;
 use Statamic\Assets\Asset;
+use Statamic\Events\AssetReuploaded;
 use Statamic\Facades\Asset as Assets;
 use Statamic\Facades\Stache;
 use UAMSWeb\Aether\Bynder\Api\Media;
@@ -39,6 +40,9 @@ beforeEach(function (): void {
     config()->set('filesystems.disks.replacement-uploads', ['driver' => 'local', 'root' => bimRoot().'/uploads']);
     config()->set('statamic.system.file_uploads_disk', 'replacement-uploads');
     Storage::forgetDisk(['replacement-uploads', 'bynder-test']);
+
+    // Keep Statamic's listeners off a reupload: clearing the Glide cache builds an image driver, and a runner without GD has none
+    Event::fake([AssetReuploaded::class]);
 
     // Answer from what the test serves now: a fake answers with its first stub that answers, so one stub reads the state
     frServe([]);
@@ -198,6 +202,7 @@ it("brings in a replaced file under the same path, keeping the asset's data", fu
         ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
         ->and(bimTemporaryFiles())->toBe([])
         ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
+    Event::assertDispatched(AssetReuploaded::class, static fn (AssetReuploaded $event): bool => $event->asset->id() === $id);
 });
 
 it('keeps the old file and records a failure when the replacement cannot be staged', function (): void {
