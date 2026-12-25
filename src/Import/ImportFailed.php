@@ -109,6 +109,19 @@ final class ImportFailed extends RuntimeException
     }
 
     /**
+     * Build the exception for a download, or a redirect of one, to a location
+     * that is not an HTTP or HTTPS URL with a plain ASCII host. The location is
+     * left out, since it can carry a signature.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @return self The exception.
+     */
+    public static function refusedLocation(string $bynderId): self
+    {
+        return new self("The file of the Bynder asset {$bynderId} is served from a location that is not an HTTP or HTTPS address with a plain host name, so it was not downloaded. Nothing was saved.");
+    }
+
+    /**
      * Build the exception for a download, or a redirect of one, to a host
      * name that does not resolve.
      *

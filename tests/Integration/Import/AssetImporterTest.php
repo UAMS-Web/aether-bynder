@@ -867,6 +867,9 @@ it('follows a redirect to a public host, checking and pinning it too', function 
     'scheme-relative' => ['//cdn.example.test/x/campus.pdf', 'https://cdn.example.test/x/campus.pdf'],
     'an absolute path' => ['/x/campus.pdf', 'https://files.example.test/x/campus.pdf'],
     'a relative path' => ['next/campus.pdf', 'https://files.example.test/o/next/campus.pdf'],
+    'a query alone' => ['?signature=def', 'https://files.example.test/o/campus.pdf?signature=def'],
+    'a fragment alone' => ['#part', 'https://files.example.test/o/campus.pdf?signature=abc'],
+    'an uppercase scheme' => ['HTTPS://cdn.example.test/x/campus.pdf', 'https://cdn.example.test/x/campus.pdf'],
 ]);
 
 it('refuses a redirect to a host that is not public, and leaves nothing behind', function (string $location, string $host): void {
@@ -885,8 +888,44 @@ it('refuses a redirect to a host that is not public, and leaves nothing behind',
 })->with([
     'a name resolving to a private address' => ['https://internal.example.test/campus.pdf', 'internal.example.test'],
     'the cloud metadata address' => ['http://169.254.169.254/latest/meta-data/', '169.254.169.254'],
-    'a scheme other than HTTP' => ['file:///etc/passwd', 'file:///etc/passwd'],
+    'a NAT64 address' => ['http://[64:ff9b::a9fe:a9fe]/latest/meta-data/', '[64:ff9b::a9fe:a9fe]'],
 ]);
+
+it('refuses a location that is not HTTP or HTTPS with a plain host, without naming it', function (string $download, bool $redirect): void {
+    // Record lookups, and give the location as the download, or as a redirect from it
+    $resolver = new FixedHostResolver;
+    app()->instance(HostResolver::class, $resolver);
+    $redirect
+        ? bimFakeBynder(file: static fn (): mixed => Http::response('moved', 302, ['Location' => $download]))
+        : bimFakeBynder(download: $download);
+
+    // Expect the refusal without the location, a lookup only of the host that redirected, and nothing left anywhere
+    expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 is served from a location that is not an HTTP or HTTPS address with a plain host name, so it was not downloaded. Nothing was saved.')
+        ->and($resolver->asked)->toBe($redirect ? ['files.example.test'] : [])
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+})->with([
+    'a file redirect' => ['file:///etc/passwd.pdf', true],
+    'an FTP redirect' => ['ftp://files.example.test/campus.pdf', true],
+    'a non-ASCII host, which cURL would look up under another name' => ["https://b\u{fc}cher.example.test/campus.pdf", false],
+    'a non-ASCII host in a redirect' => ["https://b\u{fc}cher.example.test/campus.pdf", true],
+]);
+
+it('reports no connection when a redirect leads to a host that cannot be reached', function (): void {
+    // Redirect the file to a host whose connection fails
+    bimFakeBynder(file: static function (Request $request): mixed {
+        if (str_contains($request->url(), 'cdn.example.test')) {
+            throw new ConnectionException('cURL error 7: Failed to connect to cdn.example.test');
+        }
+
+        return Http::response('', 302, ['Location' => 'https://cdn.example.test/x/campus.pdf']);
+    });
+
+    // Expect the failure naming no connection, rather than the redirect, and nothing left
+    expect(bimThrown()?->getMessage())->toBe('The file of the Bynder asset A1B2C3D4-0000-4000-8000-000000000001 could not be downloaded (no connection). Nothing was saved.')
+        ->and(bimFiles())->toBe([])
+        ->and(bimTemporaryFiles())->toBe([]);
+});
 
 it('stops after five redirects, and saves nothing', function (): void {
     // Redirect the file to itself every time

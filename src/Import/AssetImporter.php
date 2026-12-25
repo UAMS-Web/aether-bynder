@@ -290,7 +290,8 @@ final readonly class AssetImporter
                 $url = self::follow($url, $location);
             }
         } catch (ConnectionException $connectionException) {
-            // Log the cause, without the signed URL
+            // Report no connection, rather than the redirect that led here, and log the cause without the signed URL
+            $response = null;
             Log::warning('The file of a Bynder asset could not be downloaded.', [
                 'bynder_id' => $bynderId,
                 'host' => parse_url($url, PHP_URL_HOST),
@@ -320,15 +321,15 @@ final readonly class AssetImporter
      * @param  string  $url  The URL about to be requested.
      * @return array<int, list<string>> The options: `CURLOPT_RESOLVE` for a host name, none for an IP address.
      *
-     * @throws ImportFailed When the host is not a public address, or does not resolve.
+     * @throws ImportFailed When the URL is not HTTP or HTTPS with a plain host, or the host is not a public address or does not resolve.
      */
     private function pin(string $bynderId, string $url): array
     {
-        // Only HTTP and HTTPS URLs with a host are fetched
+        // Only HTTP and HTTPS URLs with an ASCII host are fetched, since cURL would look up a non-ASCII host under another name than the one checked
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $host = (string) parse_url($url, PHP_URL_HOST);
-        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
-            throw ImportFailed::refusedHost($bynderId, $host === '' ? $url : $host);
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '' || preg_match('/[^\x21-\x7e]/', $host) === 1) {
+            throw ImportFailed::refusedLocation($bynderId);
         }
 
         // Check an IP address as it is
@@ -362,14 +363,24 @@ final readonly class AssetImporter
 
     /**
      * Whether an IP address is a public one: not loopback, private,
-     * link-local, shared, documentation or otherwise reserved.
+     * link-local, shared, documentation or otherwise reserved, and not an
+     * IPv6 address a NAT64 gateway would translate to an IPv4 one
+     * (`64:ff9b::/96`, `64:ff9b:1::/48`), which PHP counts as global.
      *
      * @param  string  $address  The IP address.
      * @return bool True for a public address.
      */
     private static function isPublic(string $address): bool
     {
-        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false;
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) === false) {
+            return false;
+        }
+
+        // Refuse the NAT64 prefixes, which can reach any IPv4 address behind the gateway
+        $packed = (string) inet_pton($address);
+
+        return ! str_starts_with($packed, "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00")
+            && ! str_starts_with($packed, "\x00\x64\xff\x9b\x00\x01");
     }
 
     /**
@@ -390,6 +401,16 @@ final readonly class AssetImporter
         $scheme = (string) parse_url($from, PHP_URL_SCHEME);
         if (str_starts_with($location, '//')) {
             return "{$scheme}:{$location}";
+        }
+
+        // A fragment alone leaves the URL as it was, and a query alone replaces its query
+        $base = explode('#', $from, 2)[0];
+        if (str_starts_with($location, '#')) {
+            return $base;
+        }
+
+        if (str_starts_with($location, '?')) {
+            return explode('?', $base, 2)[0].$location;
         }
 
         // Anything else resolves against the origin, and a relative path against the directory of the path
