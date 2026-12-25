@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Http\Client\Response;
+use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -235,22 +236,12 @@ final readonly class AssetImporter
     private function writeOver(Asset $asset, string $bynderId, string $download, string $extension): void
     {
         $uploads = null;
-        $staged = 'aether-bynder/'.Str::uuid()->toString().'.'.$extension;
+        $staged = false;
         try {
-            // Stage the file, failing on a write the disk reports as false
+            // Stage the file under a name of its own, failing on a write the disk reports as false
             $uploads = Storage::disk(self::uploadsDisk());
-            $stream = fopen($download, 'rb');
-            if ($stream === false) {
-                throw ImportFailed::notWritten($bynderId);
-            }
-
-            try {
-                $staging = $uploads->writeStream($staged, $stream);
-            } finally {
-                fclose($stream);
-            }
-
-            if ($staging === false) {
+            $staged = $uploads->putFileAs('aether-bynder', new File($download), Str::uuid()->toString().'.'.$extension);
+            if ($staged === false) {
                 throw ImportFailed::notWritten($bynderId);
             }
 
@@ -263,7 +254,9 @@ final readonly class AssetImporter
             // A disk that cannot be built, is set to throw, or cannot report the size fails the same way
             throw ImportFailed::notWritten($bynderId);
         } finally {
-            $uploads?->delete($staged);
+            if ($staged !== false) {
+                $uploads?->delete($staged);
+            }
         }
     }
 

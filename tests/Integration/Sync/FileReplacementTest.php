@@ -95,11 +95,12 @@ function frNewFile(): string
  * Import the fixture asset, served at a size, and give it a value an editor set.
  *
  * @param  array<string, mixed>  $media  Fields to change in the asset.
+ * @param  ?string  $download  The download location Bynder gives, or null for the fixture's.
  * @return Asset The imported asset.
  */
-function frImported(array $media = ['fileSize' => 1000]): Asset
+function frImported(array $media = ['fileSize' => 1000], ?string $download = null): Asset
 {
-    frServe($media);
+    $download === null ? frServe($media) : frServe($media, $download);
     $asset = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001')->asset;
     $asset->set('note', 'Kept by the editor');
     $asset->save();
@@ -251,6 +252,83 @@ it('records a failure, to try again, when the new file is not written over the o
         ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
 });
 
+it("stages the replacement under a name of its own in the add-on's folder", function (): void {
+    frImported();
+
+    // Record each path written to the uploads disk
+    $disk = Storage::disk('replacement-uploads');
+    $spy = new class($disk->getDriver(), $disk->getAdapter(), $disk->getConfig()) extends FilesystemAdapter
+    {
+        /** @var list<string> The paths written, in order. */
+        public array $written = [];
+
+        /**
+         * Record the path, then write.
+         *
+         * @param  string  $path  The path.
+         * @param  StreamInterface|Illuminate\Http\File|UploadedFile|string|resource  $contents  The contents.
+         * @param  mixed  $options  The options.
+         * @return string|bool What the write returned.
+         */
+        #[Override]
+        public function put($path, $contents, $options = []): string|bool
+        {
+            $this->written[] = $path;
+
+            return parent::put($path, $contents, $options);
+        }
+    };
+    Storage::set('replacement-uploads', $spy);
+
+    expect(frSync(['fileSize' => 2000]))->toBe('replaced')
+        ->and($spy->written)->toHaveCount(1)
+        ->and($spy->written[0] ?? '')->toMatch('#^aether-bynder/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$#')
+        ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
+});
+
+it('brings in no file of a type no longer allowed for uploads', function (): void {
+    // Import a type allowed then, and take it off the allowed list
+    config()->set('statamic.assets.additional_uploadable_extensions', ['xyz']);
+    frImported(download: 'https://files.example.test/originals/campus.xyz?signature=abc');
+    config()->set('statamic.assets.additional_uploadable_extensions', []);
+
+    frServe(['dateModified' => '2026-03-01T00:00:00Z', 'fileSize' => 2000], 'https://files.example.test/originals/campus.xyz?signature=new', static fn (): mixed => Http::response(frNewFile()));
+    Stache::clear();
+    $imported = Assets::find('bynder::bynder/campus-aerial.xyz');
+    if (! $imported instanceof Asset) {
+        throw new RuntimeException('The imported asset is missing.');
+    }
+
+    $result = app(AssetSynchronizer::class)->sync($imported);
+
+    Stache::clear();
+    $asset = Assets::find('bynder::bynder/campus-aerial.xyz');
+    if (! $asset instanceof Asset) {
+        throw new RuntimeException('The imported asset is missing.');
+    }
+
+    expect($result)->toBe('failed')
+        ->and($asset->get(AssetImporter::FILE_KEY))->toBe('size:1000')
+        ->and(File::get(bimRoot().'/disk/bynder/campus-aerial.xyz'))->toBe(bimImage());
+});
+
+it('forgets the old fingerprint when the new file has none to record', function (): void {
+    $asset = frImported();
+    frServe([]);
+
+    app(AssetImporter::class)->replaceFile($asset, 'A1B2C3D4-0000-4000-8000-000000000001');
+
+    expect($asset->has(AssetImporter::FILE_KEY))->toBeFalse()
+        ->and(frContents())->toBe(bimImage());
+});
+
+it('keeps the recorded fingerprint when Bynder stops sending a size', function (): void {
+    frImported();
+
+    expect(frSync(['fileSize' => null]))->toBe('updated')
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:1000');
+});
+
 it('takes the current fingerprint when the derivative setting changed since the import, downloading nothing', function (): void {
     frImported();
     config()->set('aether-bynder.derivative', 'webimage');
@@ -302,7 +380,8 @@ it('keeps the old file and records a failure when the download fails', function 
         ->and(bimTemporaryFiles())->toBe([])
         ->and($events)->toHaveCount(1)
         ->and($events[0]->level)->toBe('warning')
-        ->and($events[0]->context)->toMatchArray(['path' => 'bynder/campus-aerial.pdf', 'bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001']);
+        ->and($events[0]->context)->toMatchArray(['container' => 'bynder', 'path' => 'bynder/campus-aerial.pdf', 'bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001'])
+        ->and($events[0]->context)->toHaveKey('reason');
 });
 
 it('tries again on the next run after a failure', function (): void {
