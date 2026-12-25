@@ -28,11 +28,13 @@ use Statamic\Listeners\UpdateAssetReferences;
 use Statamic\Search\UpdateItemIndexes;
 use Statamic\Stache\Stores\Store;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportAsset;
 use UAMSWeb\Aether\Bynder\Import\ImportFailed;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 use UAMSWeb\Aether\Bynder\Import\ImportStatuses;
 use UAMSWeb\Aether\Bynder\Import\SourceFile;
+use UAMSWeb\Aether\Bynder\Tests\Fixtures\FixedHostResolver;
 
 /**
  * The queued import job records its outcome, and the Control Panel starts an
@@ -47,6 +49,9 @@ beforeEach(function (): void {
     Sleep::fake(syncWithCarbon: true);
     config()->set('cache.default', 'array');
     Cache::flush();
+
+    // Resolve every download host to a public address, without a DNS lookup
+    app()->instance(HostResolver::class, new FixedHostResolver);
 
     // Give this test its own container store and disk
     $root = sys_get_temp_dir().'/aether-bynder-job-'.uniqid('', true);

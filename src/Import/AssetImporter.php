@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\Bynder\Import;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -36,7 +37,9 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * mapping names filled from Bynder's metadata (UAMS-Web/aether-bynder#8).
  * A Bynder asset already imported into the container is returned rather than imported again, and one import of an id
  * runs at a time, held apart by a lock in the default cache store. The file downloads to a temporary file first, so a failed
- * download leaves no asset behind.
+ * download leaves no asset behind. The download, and each redirect it follows, reaches only a public address: its host is
+ * resolved, refused when any address it resolves to is loopback, private, link-local or reserved, and the request is pinned
+ * to the address checked (UAMS-Web/aether-bynder#36).
  */
 final readonly class AssetImporter
 {
@@ -62,6 +65,11 @@ final readonly class AssetImporter
     public const int DOWNLOAD_TIMEOUT = 300;
 
     /**
+     * How many redirects a download follows, as Laravel's HTTP client does by default.
+     */
+    private const int MAX_REDIRECTS = 5;
+
+    /**
      * How many numbered names are tried before a folder counts as full.
      */
     private const int MAX_NAMES = 100;
@@ -71,6 +79,7 @@ final readonly class AssetImporter
      * @param  Configuration  $configuration  The add-on's settings.
      * @param  Http  $http  The HTTP client factory the file downloads through.
      * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
+     * @param  HostResolver  $resolver  Looks up where a download would connect.
      * @param  ?string  $temporaryDirectory  Where a download is kept until it is saved; the system's temporary directory when null.
      * @param  int  $lockWait  How long, in seconds, an import waits for another import of the same id.
      */
@@ -79,6 +88,7 @@ final readonly class AssetImporter
         private Configuration $configuration,
         private Http $http,
         private MetadataMapper $mapper,
+        private HostResolver $resolver,
         private ?string $temporaryDirectory = null,
         private int $lockWait = 30,
     ) {}
@@ -264,13 +274,29 @@ final readonly class AssetImporter
         // @pest-mutate-ignore: RemoveStringCast
         $path = (string) tempnam($this->temporaryDirectory ?? sys_get_temp_dir(), 'bynder-import-');
         $response = null;
+        $url = $source->url;
         try {
-            $response = $this->http->timeout(self::DOWNLOAD_TIMEOUT)->sink($path)->get($source->url);
+            // Follow redirects one at a time, in at most five rounds, so each one's host is checked before it is reached
+            $response = array_reduce(
+                range(1, self::MAX_REDIRECTS),
+                function (Response $answer) use ($bynderId, &$url, $path): Response {
+                    // Once an answer is not a redirect, or names nowhere, it is the answer, and the rounds left keep it
+                    $location = $answer->header('Location');
+                    if (! $answer->redirect() || $location === '') {
+                        return $answer;
+                    }
+
+                    $url = self::follow($url, $location);
+
+                    return $this->fetch($bynderId, $url, $path);
+                },
+                $this->fetch($bynderId, $url, $path),
+            );
         } catch (ConnectionException $connectionException) {
-            // Log the cause, without the signed URL
+            // Log the cause without the signed URL; no answer is kept, so the failure reports no connection
             Log::warning('The file of a Bynder asset could not be downloaded.', [
                 'bynder_id' => $bynderId,
-                'host' => parse_url($source->url, PHP_URL_HOST),
+                'host' => parse_url($url, PHP_URL_HOST),
                 'error' => preg_replace('~https?://\S+~', '[url]', $connectionException->getMessage()),
             ]);
         } finally {
@@ -285,6 +311,145 @@ final readonly class AssetImporter
         }
 
         return $path;
+    }
+
+    /**
+     * Request one URL of a download, without following a redirect, after
+     * checking its host and pinning the request to the address checked.
+     *
+     * @param  string  $bynderId  The Bynder asset's id, named in a refusal.
+     * @param  string  $url  The URL.
+     * @param  string  $path  The file the answer is written to.
+     * @return Response The answer.
+     *
+     * @throws ImportFailed When the URL is refused.
+     * @throws ConnectionException When the host cannot be reached.
+     */
+    private function fetch(string $bynderId, string $url, string $path): Response
+    {
+        return $this->http->timeout(self::DOWNLOAD_TIMEOUT)
+            ->withoutRedirecting()
+            ->withOptions(['curl' => $this->pin($bynderId, $url)])
+            ->sink($path)
+            ->get($url);
+    }
+
+    /**
+     * The cURL options that pin a download to a public address its host
+     * resolves to, after checking every address the host resolves to.
+     *
+     * An IP address in the URL is checked as it is and needs no pin.
+     *
+     * @param  string  $bynderId  The Bynder asset's id, named in a refusal.
+     * @param  string  $url  The URL about to be requested.
+     * @return array<int, list<string>> The options: `CURLOPT_RESOLVE` for a host name, none for an IP address.
+     *
+     * @throws ImportFailed When the URL is not HTTP or HTTPS with a plain host, or the host is not a public address or does not resolve.
+     */
+    private function pin(string $bynderId, string $url): array
+    {
+        // Only HTTP and HTTPS URLs with an ASCII host are fetched, since cURL would look up a non-ASCII host under another name than the one checked
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '' || preg_match('/[^\x21-\x7e]/', $host) === 1) {
+            throw ImportFailed::refusedLocation($bynderId);
+        }
+
+        // Check an IP address as it is
+        $literal = trim($host, '[]');
+        if (filter_var($literal, FILTER_VALIDATE_IP) !== false) {
+            if (! self::isPublic($literal)) {
+                throw ImportFailed::refusedHost($bynderId, $host);
+            }
+
+            return [];
+        }
+
+        // Resolve a name, and refuse it when any address it resolves to is not public
+        $addresses = $this->resolver->addresses($host);
+        if ($addresses === []) {
+            throw ImportFailed::unresolvedHost($bynderId, $host);
+        }
+
+        foreach ($addresses as $address) {
+            if (! self::isPublic($address)) {
+                throw ImportFailed::refusedHost($bynderId, $host);
+            }
+        }
+
+        // Connect to the first address checked
+        $port = parse_url($url, PHP_URL_PORT);
+        $port = is_int($port) ? $port : ($scheme === 'https' ? 443 : 80);
+
+        return [CURLOPT_RESOLVE => ["{$host}:{$port}:{$addresses[0]}"]];
+    }
+
+    /**
+     * Whether an IP address is a public one: not loopback, private,
+     * link-local, shared, documentation or otherwise reserved, and not an
+     * IPv6 address a NAT64 gateway would translate to an IPv4 one
+     * (`64:ff9b::/96`, `64:ff9b:1::/48`), which PHP counts as global.
+     *
+     * @param  string  $address  The IP address.
+     * @return bool True for a public address.
+     */
+    private static function isPublic(string $address): bool
+    {
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) === false) {
+            return false;
+        }
+
+        // Refuse the NAT64 prefixes, which can reach any IPv4 address behind the gateway
+        // `inet_pton` returns false only for an invalid address, and `filter_var` has just validated this one
+        // @pest-mutate-ignore: RemoveStringCast
+        $packed = (string) inet_pton($address);
+
+        return ! str_starts_with($packed, "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00")
+            && ! str_starts_with($packed, "\x00\x64\xff\x9b\x00\x01");
+    }
+
+    /**
+     * The URL a redirect leads to, its `Location` resolved against the URL that answered with it.
+     *
+     * @param  string  $from  The URL that answered with the redirect.
+     * @param  string  $location  The `Location` header.
+     * @return string The absolute URL to request next.
+     */
+    private static function follow(string $from, string $location): string
+    {
+        // An absolute location stands as it is
+        if (parse_url($location, PHP_URL_SCHEME) !== null) {
+            return $location;
+        }
+
+        // A scheme-relative location takes the scheme of the URL it came from
+        // The URL it came from was requested, so `pin` has already found its scheme to be HTTP or HTTPS
+        // @pest-mutate-ignore: RemoveStringCast
+        $scheme = (string) parse_url($from, PHP_URL_SCHEME);
+        if (str_starts_with($location, '//')) {
+            return "{$scheme}:{$location}";
+        }
+
+        // A fragment alone leaves the URL as it was, and a query alone replaces its query
+        $base = Str::before($from, '#');
+        if (str_starts_with($location, '#')) {
+            return $base;
+        }
+
+        if (str_starts_with($location, '?')) {
+            return Str::before($base, '?').$location;
+        }
+
+        // Anything else resolves against the origin, and a relative path against the directory of the path
+        $port = parse_url($from, PHP_URL_PORT);
+        $origin = $scheme.'://'.parse_url($from, PHP_URL_HOST).(is_int($port) ? ":{$port}" : '');
+        if (str_starts_with($location, '/')) {
+            return $origin.$location;
+        }
+
+        $path = (string) parse_url($from, PHP_URL_PATH);
+
+        return $origin.substr($path, 0, (int) strrpos($path, '/')).'/'.$location;
     }
 
     /**
