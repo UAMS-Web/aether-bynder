@@ -21,6 +21,16 @@
             <directory suffix="Test.php">./tests/Integration</directory>
         </testsuite>
     </testsuites>
+    <!--
+        Testbench logs every PHP deprecation unless this is false. A dependency
+        deprecated under the PHP running the tests (the lowest-dependency job
+        resolves some) would then add a line to the log that the tests assert,
+        depending on which test first loads it. The add-on's own deprecations
+        are still reported by PHPStan.
+    -->
+    <php>
+        <env name="LOG_DEPRECATIONS_WHILE_TESTING" value="false"/>
+    </php>
     <!-- The add-on's own code: what coverage and mutation testing measure. -->
     <source>
         <include>

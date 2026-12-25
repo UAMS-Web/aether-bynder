@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use Statamic\Addons\Manifest;
 use UAMSWeb\Aether\Bynder\Tests\TestCase;
 
 /**
- * What the Integration suite's base class does to keep parallel workers apart.
+ * What the Integration suite's base class and configuration do to keep tests
+ * apart.
  *
  * @command  vendor/bin/pest tests/Integration/TestCaseTest.php --parallel --processes=4
  */
@@ -26,4 +29,18 @@ it("boots Statamic on this worker's own add-on manifest", function (): void {
     $expected = TestCase::addonsCachePath($_SERVER['TEST_TOKEN'] ?? null) ?? 'bootstrap/cache/addons.php';
 
     expect(app(Manifest::class)->manifestPath)->toBe(app()->basePath($expected));
+});
+
+it('logs no deprecation, so a test that reads the log sees only its own lines', function (): void {
+    // Collect the log
+    $log = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$log): void {
+        $log[] = $event->level.' '.$event->message;
+    });
+
+    // Raise a deprecation, as a dependency does under a newer PHP
+    trigger_error('A deprecated call in a dependency.', E_USER_DEPRECATED);
+
+    // Expect nothing logged
+    expect($log)->toBe([]);
 });
