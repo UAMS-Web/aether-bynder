@@ -20,7 +20,7 @@ final class FixedHostResolver implements HostResolver
     public array $asked = [];
 
     /**
-     * @param  array<string, list<string>>  $hosts  The addresses of each host; a host not in it resolves to `$fallback`.
+     * @param  array<string, array<string>>  $hosts  The addresses of each host, in order; a host not in it resolves to `$fallback`.
      * @param  list<string>  $fallback  The addresses of any other host: a public one by default.
      */
     public function __construct(
@@ -38,6 +38,6 @@ final class FixedHostResolver implements HostResolver
     {
         $this->asked[] = $host;
 
-        return $this->hosts[$host] ?? $this->fallback;
+        return array_values($this->hosts[$host] ?? $this->fallback);
     }
 }
