@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\Bynder\Fieldtypes;
 
 use Illuminate\Support\Facades\Gate;
-use Statamic\Contracts\Auth\User as UserContract;
 use Statamic\Facades\User;
 use UAMSWeb\Aether\Bynder\Configuration;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
@@ -35,9 +34,8 @@ final class BrowseBynderAction
      */
     public static function settings(): ?array
     {
-        // Offer the action only to someone the utility's routes would serve
-        $user = User::current();
-        if (! $user instanceof UserContract || Gate::forUser($user)->denies('access bynder utility')) {
+        // Offer the action only to someone the utility's routes would serve; the gate denies a guest
+        if (Gate::forUser(User::current())->denies('access bynder utility')) {
             return null;
         }
 
