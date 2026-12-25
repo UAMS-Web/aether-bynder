@@ -51,9 +51,10 @@ final class SyncAssets extends Command
         }
 
         $this->components->info(sprintf(
-            'Synced %d imported assets: %d updated, %d unchanged, %d withdrawn, %d archived, %d failed.',
+            'Synced %d imported assets: %d updated, %d with a new file, %d unchanged, %d withdrawn, %d archived, %d failed.',
             array_sum($counts),
             $counts['updated'],
+            $counts['replaced'],
             $counts['unchanged'],
             $counts['withdrawn'],
             $counts['archived'],

@@ -344,10 +344,10 @@ it('syncs every imported asset from the command, reporting each result, and is s
     syncFakeBynder(['A-ID' => [], 'B-ID' => 404, 'C-ID' => ['archive' => 1]]);
 
     syncArtisan('aether-bynder:sync')
-        ->expectsOutputToContain('Synced 3 imported assets: 1 updated, 0 unchanged, 1 withdrawn, 1 archived, 0 failed.')
+        ->expectsOutputToContain('Synced 3 imported assets: 1 updated, 0 with a new file, 0 unchanged, 1 withdrawn, 1 archived, 0 failed.')
         ->assertSuccessful();
     syncArtisan('aether-bynder:sync')
-        ->expectsOutputToContain('Synced 3 imported assets: 0 updated, 1 unchanged, 1 withdrawn, 1 archived, 0 failed.')
+        ->expectsOutputToContain('Synced 3 imported assets: 0 updated, 0 with a new file, 1 unchanged, 1 withdrawn, 1 archived, 0 failed.')
         ->assertSuccessful();
 });
 
@@ -357,7 +357,7 @@ it('syncs only the ids given to the command, forced when asked', function (): vo
     syncFakeBynder(['A-ID' => [], 'B-ID' => []]);
 
     syncArtisan('aether-bynder:sync', ['--id' => ['A-ID'], '--force' => true])
-        ->expectsOutputToContain('Synced 1 imported assets: 1 updated, 0 unchanged')
+        ->expectsOutputToContain('Synced 1 imported assets: 1 updated, 0 with a new file, 0 unchanged')
         ->assertSuccessful();
     expect(syncRequests())->toBe(1);
 });
@@ -377,7 +377,7 @@ it('fails the command when an asset fails to sync', function (): void {
     syncFakeBynder(['A-ID' => 500]);
 
     syncArtisan('aether-bynder:sync')
-        ->expectsOutputToContain('0 updated, 0 unchanged, 0 withdrawn, 0 archived, 1 failed.')
+        ->expectsOutputToContain('0 updated, 0 with a new file, 0 unchanged, 0 withdrawn, 0 archived, 1 failed.')
         ->assertFailed();
 });
 

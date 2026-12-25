@@ -29,6 +29,7 @@ final readonly class Media
      * @param  ?string  $dateModified  When it was last modified, as Bynder gives it.
      * @param  ?int  $width  Its width in pixels, if Bynder sends one.
      * @param  ?int  $height  Its height in pixels, if Bynder sends one.
+     * @param  ?int  $fileSize  The size in bytes of its original file, if Bynder sends one.
      */
     public function __construct(
         public string $id,
@@ -48,6 +49,7 @@ final readonly class Media
         public ?string $dateModified,
         public ?int $width,
         public ?int $height,
+        public ?int $fileSize = null,
     ) {}
 
     /**
@@ -85,6 +87,7 @@ final readonly class Media
             dateModified: Read::string($data, 'dateModified'),
             width: Read::positiveInt($data, 'width'),
             height: Read::positiveInt($data, 'height'),
+            fileSize: Read::positiveInt($data, 'fileSize'),
         );
     }
 
