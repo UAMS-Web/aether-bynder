@@ -72,6 +72,21 @@ function bynderField(array $config = [], mixed $value = null): BynderAsset
     return $fieldtype;
 }
 
+/**
+ * The fieldtype's `max_files` setting.
+ *
+ * @return Field The setting's field.
+ */
+function bynderMaxFiles(): Field
+{
+    $field = bynderField()->configFields()->get('max_files');
+    if (! $field instanceof Field) {
+        throw new RuntimeException('The fieldtype has no max_files setting.');
+    }
+
+    return $field;
+}
+
 it('registers the fieldtype under its handle', function (): void {
     // Find it among the fieldtypes Statamic knows
     $fieldtype = app('statamic.fieldtypes')->get('bynder_asset');
@@ -79,7 +94,17 @@ it('registers the fieldtype under its handle', function (): void {
     expect($fieldtype)->toBe(BynderAsset::class)
         ->and(BynderAsset::title())->toBe('Bynder Asset')
         ->and(bynderField()->icon())->toBe('assets')
-        ->and(bynderField()->configFields()->all())->toHaveKey('max_files');
+        ->and(bynderField()->categories())->toBe(['media', 'relationship'])
+        ->and(bynderMaxFiles()->config())->toBe([
+            'display' => 'Max Files',
+            'instructions' => 'The most assets the field holds. Set 1 for a field that holds one asset; leave empty for no limit.',
+            'type' => 'integer',
+            'min' => 1,
+        ]);
+});
+
+it('preloads no assets for a fieldtype with no field', function (): void {
+    expect(new BynderAsset()->preload()['assets'])->toBe([]);
 });
 
 it('stores one id, or null, for a field that holds one asset', function (mixed $submitted, ?string $stored): void {

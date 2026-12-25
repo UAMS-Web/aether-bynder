@@ -168,10 +168,11 @@ final class BynderAsset extends Fieldtype
     {
         $isImage = $asset->isImage() === true;
         $thumbnail = $isImage ? $asset->thumbnailUrl('small') : null;
+        /** @var string $id An asset's id is its container's handle and its path. */
         $id = $asset->id();
 
         return [
-            'id' => is_string($id) ? $id : '',
+            'id' => $id,
             'basename' => $asset->basename(),
             'isImage' => $isImage,
             'thumbnail' => is_string($thumbnail) ? $thumbnail : null,
@@ -204,9 +205,10 @@ final class BynderAsset extends Fieldtype
      */
     private static function route(string $name): string
     {
+        /** @var string $url `cp_route` returns the URL Laravel's `route` builds. */
         $url = cp_route($name);
 
-        return is_string($url) ? $url : '';
+        return $url;
     }
 
     /**
