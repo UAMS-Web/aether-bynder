@@ -1,25 +1,23 @@
-Replace this paragraph with what the add-on does and who it is for.
+Aether Bynder is a Statamic add-on that browses a Bynder asset library from the Control Panel and imports the assets an editor chooses, with their metadata, alt text and credit, into a Statamic asset container, then keeps them current with Bynder. It is for the people who set up a Statamic site's Bynder connection and the editors who use it.
 
-This wiki holds the documentation: a walkthrough, task guides by role, the reference, and troubleshooting. The [README](https://github.com/UAMS-Web/aether-bynder#readme) keeps an overview, the requirements and installation.
-
-The pages in this folder are skeletons, one per page shape the `github-wiki` skill describes. Copy each, fill it in, rename it for its subject, and keep Home, the sidebar and the footer listing the same pages under the same labels.
+This wiki holds the documentation: a walkthrough, the portal setup guide, the reference, and troubleshooting. The [README](https://github.com/UAMS-Web/aether-bynder#readme) keeps an overview, the requirements and installation.
 
 ## Getting started
 
 - [Installation (README)](https://github.com/UAMS-Web/aether-bynder#installation): add the package to a Statamic install.
-- [Walkthrough](Walkthrough.md): a first use of the add-on, from nothing to a visible result.
+- [Walkthrough](Walkthrough.md): from a blank site to an entry showing an image imported from Bynder.
 
 ## Guides
 
-- [Task guide](Task-guide.md): one task, the steps, and the reference it used.
+- [Setting up the Bynder portal](Setting-up-the-Bynder-portal.md): the credentials, their scopes, the authorization-code sign-in and the webhook.
 
 ## Troubleshooting
 
-- [Troubleshooting](Troubleshooting.md): one entry per symptom, with its cause and fix.
+- [Troubleshooting](Troubleshooting.md): each message the add-on shows or logs, its cause and its fix.
 
 ## Reference
 
-- [Reference](Reference.md): every setting, tag, command or permission of one area.
+- [Reference](Reference.md): every setting and environment variable, metadata mapping, alt text and credit, the Bynder asset field, the sync and webhook, permissions and commands.
 
 ## Project
 

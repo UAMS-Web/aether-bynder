@@ -7,7 +7,7 @@
 
 **Guides**
 
-- [Task guide](Task-guide.md)
+- [Setting up the Bynder portal](Setting-up-the-Bynder-portal.md)
 
 **Troubleshooting**
 
