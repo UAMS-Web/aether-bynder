@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\Bynder\Import;
 
 use Illuminate\Contracts\Cache\Repository as Cache;
+use UAMSWeb\Aether\Bynder\Fieldtypes\BynderAsset;
 
 /**
  * The state of each queued import, kept in the cache store for a day so the
@@ -45,7 +46,8 @@ final readonly class ImportStatuses
     }
 
     /**
-     * Record an import as done, with the asset it produced.
+     * Record an import as done, with the asset it produced and what a
+     * preview of it needs, as the Bynder asset field shows it.
      *
      * @param  string  $importId  The import's id.
      * @param  string  $bynderId  The Bynder asset's id.
@@ -60,6 +62,7 @@ final readonly class ImportStatuses
             'path' => $result->asset->path(),
             'url' => $result->asset->url(),
             'created' => $result->created,
+            'preview' => BynderAsset::preview($result->asset),
         ]);
     }
 
