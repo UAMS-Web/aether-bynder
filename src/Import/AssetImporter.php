@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use League\Flysystem\FilesystemException;
 use Statamic\Assets\Asset;
 use Statamic\Assets\AssetContainer;
 use Statamic\Assets\AssetUploader;
@@ -169,7 +170,9 @@ final readonly class AssetImporter
      * file, and is refused when Statamic would refuse it from an upload or
      * when its type differs from the asset's. Only then is it written over
      * the asset's file, through Statamic's `Asset::reupload`, so the asset's
-     * metadata is refreshed and `AssetReuploaded` fires. The new file's
+     * metadata is refreshed and `AssetReuploaded` fires. `reupload` ignores
+     * a failed write, so the file left on the disk is compared by size with
+     * the download, and a mismatch fails the replacement. The new file's
      * fingerprint is set on the asset; the caller saves it.
      *
      * @param  Asset  $asset  The imported asset.
@@ -198,25 +201,7 @@ final readonly class AssetImporter
                 throw ImportFailed::notAllowed($bynderId, $source->extension);
             }
 
-            // Stage the file on the uploads disk, where `reupload` reads a replacement from, and remove it afterwards
-            $uploads = Storage::disk(self::uploadsDisk());
-            $staged = 'aether-bynder/'.Str::uuid()->toString().'.'.$source->extension;
-            $stream = fopen($download, 'rb');
-            if ($stream === false) {
-                throw ImportFailed::download($bynderId, null);
-            }
-
-            try {
-                $uploads->writeStream($staged, $stream);
-            } finally {
-                fclose($stream);
-            }
-
-            try {
-                $asset->reupload(new ReplacementFile($staged));
-            } finally {
-                $uploads->delete($staged);
-            }
+            $this->writeOver($asset, $bynderId, $download, $source->extension);
         } finally {
             if (is_file($download)) {
                 unlink($download);
@@ -228,6 +213,57 @@ final readonly class AssetImporter
             $asset->remove(self::FILE_KEY);
         } else {
             $asset->set(self::FILE_KEY, $source->fingerprint);
+        }
+    }
+
+    /**
+     * Write a downloaded file over an asset's file through `Asset::reupload`,
+     * staging it on the uploads disk, where `reupload` reads a replacement
+     * from, and removing the staged copy whatever happens.
+     *
+     * A disk reports a failed write as false unless it is set to throw, and
+     * `reupload` ignores that answer, so the file left under the asset's
+     * path is compared by size with the download.
+     *
+     * @param  Asset  $asset  The asset.
+     * @param  string  $bynderId  The Bynder asset's id, named in a failure.
+     * @param  string  $download  The downloaded file's path.
+     * @param  string  $extension  The file's extension.
+     *
+     * @throws ImportFailed When the file cannot be staged or written, or a disk fails.
+     */
+    private function writeOver(Asset $asset, string $bynderId, string $download, string $extension): void
+    {
+        $uploads = null;
+        $staged = 'aether-bynder/'.Str::uuid()->toString().'.'.$extension;
+        try {
+            // Stage the file, failing on a write the disk reports as false
+            $uploads = Storage::disk(self::uploadsDisk());
+            $stream = fopen($download, 'rb');
+            if ($stream === false) {
+                throw ImportFailed::notWritten($bynderId);
+            }
+
+            try {
+                $staging = $uploads->writeStream($staged, $stream);
+            } finally {
+                fclose($stream);
+            }
+
+            if ($staging === false) {
+                throw ImportFailed::notWritten($bynderId);
+            }
+
+            // Write it over the asset's file, and check that the file there now is the download
+            $asset->reupload(new ReplacementFile($staged));
+            if (self::assetDisk($asset)->size($asset->path()) !== filesize($download)) {
+                throw ImportFailed::notWritten($bynderId);
+            }
+        } catch (FilesystemException) {
+            // A disk that cannot be built, is set to throw, or cannot report the size fails the same way
+            throw ImportFailed::notWritten($bynderId);
+        } finally {
+            $uploads?->delete($staged);
         }
     }
 
@@ -599,6 +635,20 @@ final readonly class AssetImporter
     {
         /** @var FlysystemAdapter $disk Statamic's fluent getter declares no return type; a saved container always has a disk. */
         $disk = $container->disk();
+
+        return $disk;
+    }
+
+    /**
+     * The disk an asset's file is on.
+     *
+     * @param  Asset  $asset  The asset.
+     * @return FlysystemAdapter The disk.
+     */
+    private static function assetDisk(Asset $asset): FlysystemAdapter
+    {
+        /** @var FlysystemAdapter $disk Statamic's `Asset::disk` declares no return type; it is the container's disk. */
+        $disk = $asset->disk();
 
         return $disk;
     }

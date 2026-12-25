@@ -121,7 +121,9 @@ final readonly class AssetSynchronizer
         // Bring in a file Bynder replaced, before anything else is written; when it cannot be, keep the old file and write nothing
         $fingerprint = BynderSource::fingerprint($media, $this->configuration->value('derivative'));
         $recorded = $asset->get(AssetImporter::FILE_KEY);
-        $replaced = $fingerprint !== null && is_string($recorded) && $recorded !== $fingerprint;
+        // A fingerprint of the other kind (`size:` against `url:`) means BYNDER_DERIVATIVE changed since the import, not the file, so it is taken as it is
+        $comparable = $fingerprint !== null && is_string($recorded) && strstr($recorded, ':', true) === strstr($fingerprint, ':', true);
+        $replaced = $comparable && $recorded !== $fingerprint;
         if ($replaced) {
             try {
                 $this->importer->replaceFile($asset, $bynderId);
@@ -135,8 +137,8 @@ final readonly class AssetSynchronizer
 
                 return $this->finish($asset, $record, 'failed', $record['modified']);
             }
-        } elseif ($fingerprint !== null && ! is_string($recorded)) {
-            // An asset imported before fingerprints were recorded takes the current one, downloading nothing
+        } elseif ($fingerprint !== null && ! $comparable) {
+            // An asset imported before fingerprints were recorded, or under another derivative setting, takes the current one, downloading nothing
             $asset->set(AssetImporter::FILE_KEY, $fingerprint);
         }
 

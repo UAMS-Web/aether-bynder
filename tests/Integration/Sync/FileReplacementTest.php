@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\PendingCommand;
+use Psr\Http\Message\StreamInterface;
 use Statamic\Assets\Asset;
 use Statamic\Facades\Asset as Assets;
 use Statamic\Facades\Stache;
@@ -28,8 +33,12 @@ require_once __DIR__.'/../Import/AssetImporterHelpers.php';
 beforeEach(function (): void {
     bimSetUp();
 
-    // Sync through an importer that keeps its downloads in this test's directory
+    // Sync through an importer that keeps its downloads in this test's directory, staging replacements on this test's own uploads disk
     app()->instance(AssetImporter::class, bimImporter());
+    File::ensureDirectoryExists(bimRoot().'/uploads');
+    config()->set('filesystems.disks.replacement-uploads', ['driver' => 'local', 'root' => bimRoot().'/uploads']);
+    config()->set('statamic.system.file_uploads_disk', 'replacement-uploads');
+    Storage::forgetDisk(['replacement-uploads', 'bynder-test']);
 
     // Answer from what the test serves now: a fake answers with its first stub that answers, so one stub reads the state
     frServe([]);
@@ -171,7 +180,7 @@ it('records nothing to tell the file by when Bynder sends no size', function ():
     expect(frFresh()->get(AssetImporter::FILE_KEY))->toBeNull();
 });
 
-it('brings in a replaced file under the same path, keeping the asset\'s data', function (): void {
+it("brings in a replaced file under the same path, keeping the asset's data", function (): void {
     frImported();
     $id = frFresh()->id();
 
@@ -184,10 +193,70 @@ it('brings in a replaced file under the same path, keeping the asset\'s data', f
         ->and($asset->get('note'))->toBe('Kept by the editor')
         ->and($asset->get(AssetImporter::ID_KEY))->toBe('A1B2C3D4-0000-4000-8000-000000000001')
         ->and($asset->get(AssetImporter::FILE_KEY))->toBe('size:2000')
-        ->and($asset->get(AssetSynchronizer::RECORD_KEY)['result'] ?? null)->toBe('replaced')
+        ->and(AssetSynchronizer::record($asset)['result'])->toBe('replaced')
         ->and($asset->size())->toBe(strlen(frNewFile()))
         ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
+        ->and(bimTemporaryFiles())->toBe([])
+        ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
+});
+
+it('keeps the old file and records a failure when the replacement cannot be staged', function (): void {
+    frImported();
+    File::put(bimRoot().'/blocked', 'a file where the uploads folder would be');
+    config()->set('filesystems.disks.replacement-uploads.root', bimRoot().'/blocked');
+    Storage::forgetDisk('replacement-uploads');
+
+    $result = frSync(['fileSize' => 2000]);
+
+    expect($result)->toBe('failed')
+        ->and(frContents())->toBe(bimImage())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:1000')
         ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('records a failure, to try again, when the new file is not written over the old one', function (): void {
+    frImported();
+
+    // Refuse the write over the asset's file, reporting it as false, as a disk not set to throw does
+    $disk = Storage::disk('bynder-test');
+
+    Storage::set('bynder-test', new class($disk->getDriver(), $disk->getAdapter(), $disk->getConfig()) extends FilesystemAdapter
+    {
+        /**
+         * Refuse the asset's file, and write anything else.
+         *
+         * @param  string  $path  The path.
+         * @param  StreamInterface|Illuminate\Http\File|UploadedFile|string|resource  $contents  The contents.
+         * @param  mixed  $options  The options.
+         * @return string|bool False for the asset's file.
+         */
+        #[Override]
+        public function put($path, $contents, $options = []): string|bool
+        {
+            return $path === 'bynder/campus-aerial.pdf' ? false : parent::put($path, $contents, $options);
+        }
+    });
+
+    $result = frSync(['fileSize' => 2000]);
+
+    expect($result)->toBe('failed')
+        ->and(frContents())->toBe(bimImage())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:1000')
+        ->and(AssetSynchronizer::record(frFresh())['result'])->toBe('failed')
+        ->and(File::allFiles(bimRoot().'/uploads'))->toBe([]);
+});
+
+it('takes the current fingerprint when the derivative setting changed since the import, downloading nothing', function (): void {
+    frImported();
+    config()->set('aether-bynder.derivative', 'webimage');
+    $from = frSent();
+
+    $result = frSync(['fileSize' => 2000]);
+
+    expect($result)->toBe('updated')
+        ->and(frDownloadsSince($from))->toBe(0)
+        ->and(frContents())->toBe(bimImage())
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('url:https://portal.example.test/m/1/web-campus.jpg');
 });
 
 it('downloads nothing when the file did not change', function (): void {
@@ -249,7 +318,7 @@ it('checks the download host as an import does', function (): void {
         ->and(frContents())->toBe(bimImage());
 });
 
-it('brings in no file of another type than the asset\'s', function (): void {
+it("brings in no file of another type than the asset's", function (): void {
     frImported();
 
     $result = frSync(['fileSize' => 2000], 'https://files.example.test/originals/campus.jpg');
@@ -282,12 +351,12 @@ it('tells a file by the derivative URL, or the original size', function (?string
     'a derivative Bynder does not list' => ['webimage', ['fileSize' => 1234], null],
 ]);
 
-it('counts a replaced file in the command\'s summary', function (): void {
+it("counts a replaced file in the command's summary", function (): void {
     frImported();
     frServe(['dateModified' => '2026-03-01T00:00:00Z', 'fileSize' => 2000], file: static fn (): mixed => Http::response(frNewFile()));
 
     $pending = test()->artisan('aether-bynder:sync');
-    if (! $pending instanceof Illuminate\Testing\PendingCommand) {
+    if (! $pending instanceof PendingCommand) {
         throw new RuntimeException('Artisan ran without a pending command to expect against.');
     }
 

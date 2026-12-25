@@ -168,6 +168,18 @@ final class ImportFailed extends RuntimeException
     }
 
     /**
+     * Build the exception for a replacement file that could not be staged or
+     * written over the asset's file.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @return self The exception.
+     */
+    public static function notWritten(string $bynderId): self
+    {
+        return new self("The new file of the Bynder asset {$bynderId} could not be written over the imported one. Check that the asset container's disk can be written to.");
+    }
+
+    /**
      * Build the exception for a replacement file of another type than the
      * asset's, which Statamic cannot write under the asset's path.
      *
