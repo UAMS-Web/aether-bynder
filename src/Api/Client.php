@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\Bynder\Api;
 
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
@@ -26,7 +28,8 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * with an OAuth 2.0 access token, which it caches until shortly before it
  * expires: a client-credentials token, or, when `grant` is
  * `authorization_code`, one refreshed from the stored sign-in
- * (UAMS-Web/aether-bynder#23). A request refused with HTTP 401 gets one fresh token and
+ * (UAMS-Web/aether-bynder#23), one request at a time under a cache lock
+ * (UAMS-Web/aether-bynder#31). A request refused with HTTP 401 gets one fresh token and
  * one more try. A rate-limit (HTTP 429), a transient server answer (HTTP 500,
  * 502, 503 or 504) or a failed connection is retried with a doubling wait, or
  * the wait Bynder names in `Retry-After`, up to the configured number of
@@ -65,6 +68,20 @@ final readonly class Client
      * @var list<string>
      */
     public const array SIGN_IN_SCOPES = ['offline', 'asset:read', 'meta.assetbank:read'];
+
+    /**
+     * How long, in seconds, a request waits for another request's refresh of
+     * the stored sign-in.
+     */
+    private const int REFRESH_LOCK_WAIT = 10;
+
+    /**
+     * How long, in seconds, a refresh holds its lock at most: longer than
+     * two token requests at the HTTP client's default 30-second timeout, so
+     * the lock outlasts a slow refresh, and short enough that a request that
+     * dies mid-refresh leaves no lock behind for long.
+     */
+    private const int REFRESH_LOCK_TTL = 90;
 
     /**
      * How many seconds before its expiry a cached token is dropped.
@@ -309,8 +326,9 @@ final readonly class Client
         while (true) {
             // Send the request, treating a failed connection like a transient answer
             try {
+                $token = $this->token();
                 $response = $this->http->baseUrl($this->configuration->baseUrl())
-                    ->withToken($this->token())
+                    ->withToken($token)
                     ->acceptJson()
                     ->get($path, $query);
             } catch (ConnectionException) {
@@ -332,7 +350,11 @@ final readonly class Client
 
             // Refresh an OAuth token once when Bynder refuses it
             if ($status === 401 && ! $refreshed && ! $this->configuration->usesPermanentToken()) {
-                $this->cache->forget($this->tokenKey());
+                // Drop the refused token, but not a newer one another request cached meanwhile
+                if ($this->cache->get($this->tokenKey()) === $token) {
+                    $this->cache->forget($this->tokenKey());
+                }
+
                 $refreshed = true;
 
                 continue;
@@ -459,14 +481,61 @@ final readonly class Client
     }
 
     /**
+     * Refresh an access token from the stored sign-in under the refresh lock
+     * (UAMS-Web/aether-bynder#31), so concurrent requests refresh one at a
+     * time: a request that waited uses the access token the one before it
+     * cached rather than refreshing again, and a refused refresh cannot drop
+     * a refresh token another request stored after it read its own.
+     *
+     * The lock is taken on the cache store that holds the tokens. A store
+     * that offers no locks (of those Laravel ships, `apc`, `session` and
+     * `storage`) refreshes without one.
+     *
+     * @return string The access token.
+     *
+     * @throws AuthenticationFailed When nobody has signed in, or the stored sign-in is refused.
+     * @throws RateLimited When the token endpoint is rate-limited.
+     * @throws ServerUnavailable When the token endpoint answers with a transient error, or another request's refresh holds the lock too long.
+     */
+    private function refreshToken(): string
+    {
+        // Without locks, refresh as before
+        $store = $this->cache->getStore();
+        if (! $store instanceof LockProvider) {
+            return $this->refreshSignIn();
+        }
+
+        // Wait for any refresh already under way
+        $lock = $store->lock('aether-bynder.refresh.'.hash('sha256', $this->configuration->baseUrl()."\n".$this->configuration->value('client_id')), self::REFRESH_LOCK_TTL);
+        try {
+            $lock->block(self::REFRESH_LOCK_WAIT);
+        } catch (LockTimeoutException) {
+            throw ServerUnavailable::refreshBusy(self::REFRESH_LOCK_WAIT);
+        }
+
+        try {
+            // Use the access token a refresh that held the lock cached, if it has
+            $cached = $this->cache->get($this->tokenKey());
+            if (is_string($cached) && $cached !== '') {
+                return $cached;
+            }
+
+            return $this->refreshSignIn();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * Refresh an access token from the stored sign-in and cache it, keeping
      * any new refresh token Bynder sends in place of the old one.
      *
      * A refused refresh token is dropped only while it is still the stored
      * one: when another request has meanwhile stored a newer one, as a
-     * concurrent refresh that Bynder rotated does, the access token that
-     * request cached is used, or the refresh is sent once more with the newer
-     * one, rather than dropping it. There is no third try.
+     * concurrent refresh that Bynder rotated does on a store with no locks,
+     * the access token that request cached is used, or the refresh is sent
+     * once more with the newer one, rather than dropping it. There is no
+     * third try.
      *
      * @return string The access token.
      *
@@ -474,7 +543,7 @@ final readonly class Client
      * @throws RateLimited When the token endpoint is rate-limited.
      * @throws ServerUnavailable When the token endpoint answers with a transient error.
      */
-    private function refreshToken(): string
+    private function refreshSignIn(): string
     {
         // Nothing to refresh until a person has signed in
         $stored = $this->refreshTokens->get();
