@@ -14,6 +14,8 @@ use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
 use UAMSWeb\Aether\Bynder\Import\BynderSource;
+use UAMSWeb\Aether\Bynder\Import\DnsHostResolver;
+use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 
 /**
@@ -50,7 +52,8 @@ class ServiceProvider extends AddonServiceProvider
     /**
      * Bind the settings, read afresh from config on each resolve so a changed
      * config is seen, and the longest wait before a retry, which depends on
-     * whether the process is a web request. The container builds `Api\Client`
+     * whether the process is a web request, and the resolver an import checks
+     * a download's host with. The container builds `Api\Client`
      * on them unaided.
      */
     #[\Override]
@@ -61,6 +64,9 @@ class ServiceProvider extends AddonServiceProvider
 
         // Describe the file an import copies through the interface, so another source can stand in
         $this->app->bind(ImportSource::class, BynderSource::class);
+
+        // Look up where a download would connect through the system resolver, so a test can stand in for it
+        $this->app->bind(HostResolver::class, DnsHostResolver::class);
 
         // Limit each wait in a web request; a console or queued run waits as long as Bynder asks
         $this->app->bind(WaitLimit::class, fn (): WaitLimit => WaitLimit::forProcess($this->app->runningInConsole()));
