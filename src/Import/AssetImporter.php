@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\Bynder\Import;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -275,23 +276,24 @@ final readonly class AssetImporter
         $response = null;
         $url = $source->url;
         try {
-            // Follow redirects one at a time, so each one's host is checked before it is reached
-            for ($redirects = 0; ; $redirects++) {
-                $response = $this->http->timeout(self::DOWNLOAD_TIMEOUT)
-                    ->withoutRedirecting()
-                    ->withOptions(['curl' => $this->pin($bynderId, $url)])
-                    ->sink($path)
-                    ->get($url);
-                $location = $response->header('Location');
-                if (! $response->redirect() || $location === '' || $redirects >= self::MAX_REDIRECTS) {
-                    break;
-                }
+            // Follow redirects one at a time, in at most five rounds, so each one's host is checked before it is reached
+            $response = array_reduce(
+                range(1, self::MAX_REDIRECTS),
+                function (Response $answer) use ($bynderId, &$url, $path): Response {
+                    // Once an answer is not a redirect, or names nowhere, it is the answer, and the rounds left keep it
+                    $location = $answer->header('Location');
+                    if (! $answer->redirect() || $location === '') {
+                        return $answer;
+                    }
 
-                $url = self::follow($url, $location);
-            }
+                    $url = self::follow($url, $location);
+
+                    return $this->fetch($bynderId, $url, $path);
+                },
+                $this->fetch($bynderId, $url, $path),
+            );
         } catch (ConnectionException $connectionException) {
-            // Report no connection, rather than the redirect that led here, and log the cause without the signed URL
-            $response = null;
+            // Log the cause without the signed URL; no answer is kept, so the failure reports no connection
             Log::warning('The file of a Bynder asset could not be downloaded.', [
                 'bynder_id' => $bynderId,
                 'host' => parse_url($url, PHP_URL_HOST),
@@ -309,6 +311,27 @@ final readonly class AssetImporter
         }
 
         return $path;
+    }
+
+    /**
+     * Request one URL of a download, without following a redirect, after
+     * checking its host and pinning the request to the address checked.
+     *
+     * @param  string  $bynderId  The Bynder asset's id, named in a refusal.
+     * @param  string  $url  The URL.
+     * @param  string  $path  The file the answer is written to.
+     * @return Response The answer.
+     *
+     * @throws ImportFailed When the URL is refused.
+     * @throws ConnectionException When the host cannot be reached.
+     */
+    private function fetch(string $bynderId, string $url, string $path): Response
+    {
+        return $this->http->timeout(self::DOWNLOAD_TIMEOUT)
+            ->withoutRedirecting()
+            ->withOptions(['curl' => $this->pin($bynderId, $url)])
+            ->sink($path)
+            ->get($url);
     }
 
     /**
