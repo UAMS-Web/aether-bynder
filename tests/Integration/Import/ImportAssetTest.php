@@ -182,6 +182,7 @@ it('runs the import and records the asset it produced', function (): void {
         'path' => 'campus-aerial.pdf',
         'url' => '/bynder-test/campus-aerial.pdf',
         'created' => true,
+        'preview' => ['id' => 'bynder::campus-aerial.pdf', 'basename' => 'campus-aerial.pdf', 'isImage' => false, 'thumbnail' => null],
     ]);
 });
 

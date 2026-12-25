@@ -1,6 +1,12 @@
 {
     "findings": [
         {
+            "path": "src/Fieldtypes/BynderAsset.php",
+            "marker": "// @pest-mutate-ignore: RemoveArrayItem",
+            "finding": "removes MORE than one mutant of a named mutator",
+            "detail": "RemoveArrayItem=2"
+        },
+        {
             "path": "src/ServiceProvider.php",
             "marker": "// @pest-mutate-ignore: RemoveArrayItem",
             "finding": "removes MORE than one mutant of a named mutator",
