@@ -180,10 +180,27 @@ it('fetches one asset by its encoded id', function (): void {
     // Fetch an id that needs encoding
     $media = app(Client::class)->media('a/b c');
 
-    // Expect the asset, fetched from the encoded path
+    // Expect the asset, fetched from the encoded path with its file versions
     expect($media)->toEqual(bynderFixtureMedia())
-        ->and(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/a%2Fb%20c/');
+        ->and(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/a%2Fb%20c/?versions=1');
 });
+
+it('reads the id of the active original among the file versions', function (mixed $items, ?string $expected): void {
+    Http::fake([
+        bynderTokenUrl() => Http::response(bynderToken()),
+        'portal.example.test/api/v4/media/*' => Http::response(['id' => 'A1', 'mediaItems' => $items]),
+    ]);
+
+    expect(app(Client::class)->media('A1')->originalItem)->toBe($expected);
+})->with([
+    'the active original' => [[['id' => 'V1', 'type' => 'original', 'active' => 0], ['id' => 'V2', 'type' => 'original', 'active' => 1]], 'V2'],
+    'an id sent as a number, active as true' => [[['id' => 42, 'type' => 'original', 'active' => true]], '42'],
+    'only an inactive original' => [[['id' => 'V1', 'type' => 'original', 'active' => 0]], null],
+    'an active item that is not the original' => [[['id' => 'D1', 'type' => 'additional', 'active' => 1]], null],
+    'an entry that is not an object' => [['V1', ['id' => 'V2', 'type' => 'original', 'active' => 1]], 'V2'],
+    'no versions' => [null, null],
+    'versions that are not a list' => ['V1', null],
+]);
 
 it('names an asset by its id when Bynder sends no name, and reads flags and numbers', function (): void {
     // Answer with a sparse asset whose id is a number and whose flags are booleans and strings
@@ -417,7 +434,7 @@ it('takes the domain with a scheme and trailing slash', function (): void {
 
     // Expect both requests on the plain HTTPS host
     expect(bynderRequests('/v6/')[0]->url())->toBe(bynderTokenUrl())
-        ->and(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/A1B2/');
+        ->and(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/A1B2/?versions=1');
 });
 
 it('requests a new token a minute before the cached one expires', function (int $elapsed, int $tokenRequests): void {
@@ -561,7 +578,7 @@ it('keeps an id with dots among other characters', function (): void {
     app(Client::class)->media('.a.');
 
     // Expect it encoded as one segment
-    expect(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/.a./');
+    expect(bynderRequests('/api/v4/media/')[0]->url())->toBe('https://portal.example.test/api/v4/media/.a./?versions=1');
 });
 
 it('raises a not-found error without retrying', function (): void {

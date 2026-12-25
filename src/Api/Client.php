@@ -252,10 +252,10 @@ final readonly class Client
      */
     public function media(string $id): Media
     {
-        // Fetch the asset by its encoded id
+        // Fetch the asset by its encoded id, with its file versions so a replaced file can be told apart
         $path = self::assetPath($id);
 
-        return Media::fromArray($this->get($path), $path);
+        return Media::fromArray($this->get($path, ['versions' => 1]), $path);
     }
 
     /**

@@ -18,6 +18,7 @@ This wiki holds the documentation: a walkthrough, the portal setup guide, the re
 ## Reference
 
 - [Reference](Reference.md): every setting and environment variable, metadata mapping, alt text and credit, the Bynder asset field, the sync and webhook, permissions and commands.
+- [Copying or referencing assets](Copying-or-referencing-assets.md): why the add-on copies each file rather than linking to Bynder.
 
 ## Project
 
