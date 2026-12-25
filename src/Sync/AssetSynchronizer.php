@@ -15,6 +15,7 @@ use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 use UAMSWeb\Aether\Bynder\Mapping\BynderMetadata;
 use UAMSWeb\Aether\Bynder\Mapping\FieldMapping;
 use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
@@ -27,8 +28,10 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * The asset's Bynder record is fetched, and when its modification date
  * differs from the one recorded at the last sync, the container's mapping is
  * written again through `MetadataMapper`, so a value an editor entered or
- * cleared is kept. An asset Bynder no longer has is recorded as `withdrawn`
- * and one Bynder has archived as `archived`; neither is deleted. The record
+ * cleared is kept, and the alt text and credit are filled by their own
+ * rules through `AltAndCredit`, as an import fills them. An asset Bynder no
+ * longer has is recorded as `withdrawn` and one Bynder has archived as
+ * `archived`; neither is deleted. The record
  * is kept under `bynder_sync` in the asset's data: when it was synced, the
  * Bynder modification date it was synced to, and the result. The asset is
  * saved only when the record changes, so a second run over unchanged assets
@@ -49,8 +52,9 @@ final readonly class AssetSynchronizer
     /**
      * @param  Client  $client  The Bynder API client.
      * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
+     * @param  AltAndCredit  $altAndCredit  Fills the alt text and credit, flagging what needs review.
      */
-    public function __construct(private Client $client, private MetadataMapper $mapper) {}
+    public function __construct(private Client $client, private MetadataMapper $mapper, private AltAndCredit $altAndCredit) {}
 
     /**
      * Sync one imported asset.
@@ -97,8 +101,11 @@ final readonly class AssetSynchronizer
             return 'unchanged';
         }
 
-        // Write the mapping again, keeping what an editor changed
-        $this->mapper->apply($asset, BynderMetadata::fromMedia($media), FieldMapping::forContainer($asset->container()->handle()));
+        // Write the mapping again, keeping what an editor changed and leaving the alt text and credit to their own rules, as an import does
+        $metadata = BynderMetadata::fromMedia($media);
+        $mapping = array_diff_key(FieldMapping::forContainer($asset->container()->handle()), array_flip(AltAndCredit::fields()));
+        $this->mapper->apply($asset, $metadata, $mapping);
+        $this->altAndCredit->apply($asset, $metadata);
 
         return $this->finish($asset, $record, 'updated', $media->dateModified, true);
     }

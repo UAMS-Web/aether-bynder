@@ -23,6 +23,7 @@ use Statamic\Facades\Blueprint;
 use Statamic\Facades\Stache;
 use Statamic\Stache\Stores\Store;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 use UAMSWeb\Aether\Bynder\Mapping\MetadataMapper;
 use UAMSWeb\Aether\Bynder\ServiceProvider;
 use UAMSWeb\Aether\Bynder\Sync\AssetSynchronizer;
@@ -229,6 +230,32 @@ it('keeps a value an editor changed in Statamic', function (): void {
 
     expect(syncFresh()->get('title'))->toBe('Our campus from the air')
         ->and(syncFresh()->get('caption'))->toBe('Seen from the north.');
+});
+
+it('fills the alt text and credit by their own rules, not the mapping, flagging a fallback', function (): void {
+    // Give the blueprint alt text and credit fields, and map the alt field to the name as well
+    $blueprint = Blueprint::find('assets/bynder');
+    if ($blueprint === null) {
+        throw new RuntimeException('The test blueprint is missing.');
+    }
+
+    $blueprint->setContents(['fields' => [
+        ['handle' => 'title', 'field' => ['type' => 'text']],
+        ['handle' => 'alt', 'field' => ['type' => 'text']],
+        ['handle' => 'credit', 'field' => ['type' => 'text']],
+    ]]);
+    $blueprint->save();
+
+    config()->set('aether-bynder.mapping', ['title' => 'name', 'alt' => 'name']);
+    syncImported();
+    syncFakeBynder(['A1B2C3D4-0000-4000-8000-000000000001' => []]);
+
+    app(AssetSynchronizer::class)->sync(syncFresh());
+
+    $asset = syncFresh();
+    expect($asset->get('alt'))->toBe('The campus from the north.')
+        ->and($asset->get('credit'))->toBe('2026 UAMS')
+        ->and($asset->get(AltAndCredit::REVIEW_KEY))->toBe(['alt']);
 });
 
 it('records a withdrawn asset, keeps it and its file, and saves only once', function (): void {
