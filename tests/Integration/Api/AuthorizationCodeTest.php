@@ -728,7 +728,7 @@ it('refreshes without a lock on a cache store that offers none', function (): vo
     ]);
 
     // Search through a client on that store
-    (new Client($configuration, app(HttpFactory::class), $cache, app(WaitLimit::class), $tokens))->searchMedia();
+    new Client($configuration, app(HttpFactory::class), $cache, app(WaitLimit::class), $tokens)->searchMedia();
 
     // Expect the refresh made and its access token used
     expect(bacRequests('/oauth2/token'))->toHaveCount(1)
