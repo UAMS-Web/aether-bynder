@@ -4,22 +4,31 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\Bynder;
 
+use Cron\CronExpression;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Statamic\Assets\Asset;
 use Statamic\Events\AssetSaving;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Console\ListMetaproperties;
+use UAMSWeb\Aether\Bynder\Console\SyncAssets;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
+use UAMSWeb\Aether\Bynder\Http\Controllers\WebhookController;
 use UAMSWeb\Aether\Bynder\Import\BynderSource;
 use UAMSWeb\Aether\Bynder\Import\DnsHostResolver;
 use UAMSWeb\Aether\Bynder\Import\HostResolver;
 use UAMSWeb\Aether\Bynder\Import\ImportSource;
 use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
+use UAMSWeb\Aether\Bynder\Sync\AssetSynchronizer;
 
 /**
  * Service provider for the add-on.
@@ -84,8 +93,19 @@ class ServiceProvider extends AddonServiceProvider
      */
     public function bootAddon(): void
     {
-        // List the portal's metaproperties, to help write a mapping
-        $this->commands([ListMetaproperties::class]);
+        // List the portal's metaproperties, to help write a mapping, and sync imported assets
+        $this->commands([ListMetaproperties::class, SyncAssets::class]);
+
+        // Schedule the sync on whichever schedule the console kernel builds, since it replaces one made earlier
+        $this->callAfterResolving(Schedule::class, self::scheduleSync(...));
+
+        // Accept Bynder's change notices at `/!/aether-bynder/webhook`: no session or CSRF token, since Bynder sends them, and a secret instead
+        $this->registerActionRoutes(function (): void {
+            Route::post('webhook', WebhookController::class)
+                ->withoutMiddleware([PreventRequestForgery::class])
+                ->middleware('throttle:120,1')
+                ->name('aether-bynder.webhook');
+        });
 
         // Clear an alt text or credit review flag once an editor replaces the value it was raised for
         Event::listen(AssetSaving::class, AltAndCredit::whenSaving(...));
@@ -114,6 +134,12 @@ class ServiceProvider extends AddonServiceProvider
                     'browseUrl' => cp_route('utilities.bynder.browse'),
                     'signIn' => $signIn,
                     'signInResult' => session(SignInController::RESULT_KEY),
+                    'synced' => array_map(static fn (Asset $asset): array => [
+                        'path' => $asset->path(),
+                        'container' => $asset->container()->title(),
+                        'url' => $asset->editUrl(),
+                        ...AssetSynchronizer::record($asset),
+                    ], AssetSynchronizer::imported()),
                     'review' => array_map(static fn (array $item): array => [
                         'path' => $item['asset']->path(),
                         'container' => $item['asset']->container()->title(),
@@ -133,5 +159,29 @@ class ServiceProvider extends AddonServiceProvider
                 $router->get('imports/{import}', [ImportController::class, 'show'])->name('imports.show');
             });
         });
+    }
+
+    /**
+     * Run `aether-bynder:sync` on `aether-bynder.sync_schedule`, one run at a
+     * time. An empty schedule runs nothing; one that is not a cron expression
+     * runs nothing and is logged.
+     *
+     * @param  Schedule  $schedule  The application's schedule.
+     */
+    public static function scheduleSync(Schedule $schedule): void
+    {
+        $configured = config('aether-bynder.sync_schedule');
+        $cron = is_string($configured) ? trim($configured) : '';
+        if ($cron === '') {
+            return;
+        }
+
+        if (! CronExpression::isValidExpression($cron)) {
+            Log::warning('aether-bynder.sync_schedule is not a cron expression, so the Bynder sync is not scheduled.', ['schedule' => $cron]);
+
+            return;
+        }
+
+        $schedule->command(SyncAssets::class)->cron($cron)->withoutOverlapping();
     }
 }

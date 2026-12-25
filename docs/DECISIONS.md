@@ -106,6 +106,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 
 **Residual.** A Bynder host that resolved to an address that looks private, or only to IPv6, would be refused, naming the host. The pin holds only where cURL connects directly: a proxy from the environment (`HTTPS_PROXY`, or `HTTP_PROXY` in the console) looks the host up itself, and without `ext-curl` Guzzle's stream handler ignores the pin; in both cases the address check still runs, but the gap between check and connection is open. Each of up to six requests may take the five-minute download timeout. Whether originals and derivatives from a real portal still import is checked against a real portal separately.
 
+## 2026-12-25: A Bynder webhook is checked by a shared secret, and a sync never deletes (UAMS-Web/aether-bynder#12)
+
+- **Decided:** the webhook accepts a notice carrying `BYNDER_WEBHOOK_SECRET` in a header or the URL's `secret` parameter, compared in constant time, and refuses every notice while the secret is unset. A sync records a withdrawn or archived Bynder asset under `bynder_sync` and keeps the Statamic asset and its file.
+- **Why:** the ticket allows a signature or a shared secret; Bynder sends its webhooks through Amazon SNS, whose signature check means fetching and trusting a signing certificate from a URL the message names, which is more to get wrong than a secret the site sets on the subscription URL. Deleting a withdrawn asset would break every entry that uses it without an editor seeing why.
+- **Rejected:** verifying the SNS signature (more moving parts, and a fetch to a URL taken from the request); following an SNS subscription confirmation automatically (the add-on would fetch a URL from an unauthenticated part of the body).
+- **Residual:** the notice shape is read from Bynder's SNS documentation, not from a real portal; a notice naming the asset under another key answers HTTP 422 until the key is added.
+
 ## 2026-12-25: Alt text and credit get their own rules and a review flag (UAMS-Web/aether-bynder#9)
 
 - **Decided:** `alt` and `credit` are rules beside `mapping`, each a `field`, a `source` taken as finished and a `fallback` flagged for review. A field neither fills is left empty and flagged. The flag is a list under `bynder_review` in the asset's data, mirrored to an optional toggle named by `review_field`, and it clears when the asset is saved with other text in the field. The **Bynder** utility lists the flagged assets.
