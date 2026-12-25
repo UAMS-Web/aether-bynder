@@ -103,10 +103,17 @@ it('reports a configured connection without rendering any value', function (): v
     // Render the utility and the whole response
     [$html, $body] = bynderUtilityPage();
 
-    // Expect the configured status, and none of the values anywhere in the response
+    // Expect the configured status, and none of the values in the utility itself
     expect($html)->toContain('data-status="configured"')
         ->and(substr_count($html, '>Set<'))->toBe(count($values));
     foreach ($values as $value) {
+        expect($html)->not->toContain($value);
+    }
+
+    // Expect no credential or portal anywhere in the response. The container's handle reaches the
+    // page only as the Browse Bynder action's script variable (#51): it names a Control Panel
+    // resource, already in the asset browser's URLs, not a secret.
+    foreach (array_diff_key($values, ['container' => true]) as $value) {
         expect($body)->not->toContain($value);
     }
 });

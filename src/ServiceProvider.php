@@ -15,10 +15,12 @@ use Statamic\Assets\Asset;
 use Statamic\Events\AssetSaving;
 use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
+use Statamic\Statamic;
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\WaitLimit;
 use UAMSWeb\Aether\Bynder\Console\ListMetaproperties;
 use UAMSWeb\Aether\Bynder\Console\SyncAssets;
+use UAMSWeb\Aether\Bynder\Fieldtypes\BrowseBynderAction;
 use UAMSWeb\Aether\Bynder\Http\Controllers\BrowserController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\ImportController;
 use UAMSWeb\Aether\Bynder\Http\Controllers\SignInController;
@@ -106,6 +108,9 @@ class ServiceProvider extends AddonServiceProvider
                 ->middleware('throttle:120,1')
                 ->name('aether-bynder.webhook');
         });
+
+        // Give the Browse Bynder action of the assets field its container and routes, worked out for each request's user
+        Statamic::provideToScript([BrowseBynderAction::VARIABLE => BrowseBynderAction::settings(...)]);
 
         // Clear an alt text or credit review flag once an editor replaces the value it was raised for
         Event::listen(AssetSaving::class, AltAndCredit::whenSaving(...));

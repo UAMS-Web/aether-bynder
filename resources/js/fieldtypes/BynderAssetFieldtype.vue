@@ -2,6 +2,7 @@
 import { FieldtypeMixin } from '@statamic/cms';
 import { Button } from '@statamic/cms/ui';
 import BynderBrowser from '../components/BynderBrowser.vue';
+import { assetIds, maxFiles, tryImportBynderAsset } from '../imports.js';
 
 /**
  * The Bynder asset field (UAMS-Web/aether-bynder#10): lists the assets the field holds, each with a
@@ -15,15 +16,6 @@ import BynderBrowser from '../components/BynderBrowser.vue';
  * is cut to what fits. The metadata carries the previews of the assets already held, and the
  * search and import routes.
  */
-// The asset ids in a value: one id, a list of ids, or nothing
-function idsOf(value) {
-    if (Array.isArray(value)) {
-        return value.filter((id) => typeof id === 'string' && id !== '');
-    }
-
-    return typeof value === 'string' && value !== '' ? [value] : [];
-}
-
 export default {
     components: { BynderBrowser, Button },
 
@@ -36,13 +28,13 @@ export default {
             errors: [],
             previews: Object.fromEntries((this.meta.assets ?? []).map((asset) => [asset.id, asset])),
             // The asset ids the field holds, kept here so imports that finish together each add to the last
-            ids: idsOf(this.value),
+            ids: assetIds(this.value),
         };
     },
 
     watch: {
         value(value) {
-            this.ids = idsOf(value);
+            this.ids = assetIds(value);
         },
     },
 
@@ -50,9 +42,7 @@ export default {
 
         // The most assets the field holds, or null for no limit
         max() {
-            const max = Number.parseInt(this.config.max_files, 10);
-
-            return Number.isInteger(max) && max > 0 ? max : null;
+            return maxFiles(this.config);
         },
 
         // How many more assets fit
@@ -72,31 +62,15 @@ export default {
 
         // Queue one import and wait for it, adding its asset or recording its failure
         async importOne(bynderId) {
-            try {
-                const { data } = await this.$axios.post(this.meta.importUrl, { id: bynderId });
-                const status = await this.wait(data.status);
-                if (status.state === 'imported') {
-                    this.add(status);
-                } else {
-                    this.errors.push(status.message ?? this.__('The Bynder asset could not be imported.'));
-                }
-            } catch (failure) {
-                this.errors.push(failure?.response?.data?.message ?? this.__('The Bynder asset could not be imported.'));
-            } finally {
-                this.importing -= 1;
+            const routes = { importUrl: this.meta.importUrl, pollInterval: this.meta.pollInterval ?? 1000 };
+            const { status, error } = await tryImportBynderAsset(this.$axios, routes, bynderId, this.__('The Bynder asset could not be imported.'));
+            if (status !== null) {
+                this.add(status);
+            } else {
+                this.errors.push(error);
             }
-        },
 
-        // Poll an import's status until it is imported or failed
-        async wait(url) {
-            for (;;) {
-                const { data } = await this.$axios.get(url);
-                if (data.state === 'imported' || data.state === 'failed') {
-                    return data;
-                }
-
-                await new Promise((resolve) => setTimeout(resolve, this.meta.pollInterval ?? 1000));
-            }
+            this.importing -= 1;
         },
 
         // Add an imported asset, unless the field already holds it or is full
