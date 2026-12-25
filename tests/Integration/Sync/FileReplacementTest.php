@@ -1,0 +1,296 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Statamic\Assets\Asset;
+use Statamic\Facades\Asset as Assets;
+use Statamic\Facades\Stache;
+use UAMSWeb\Aether\Bynder\Api\Media;
+use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Import\BynderSource;
+use UAMSWeb\Aether\Bynder\Sync\AssetSynchronizer;
+
+require_once __DIR__.'/../Import/AssetImporterHelpers.php';
+
+/**
+ * A sync brings in a file Bynder replaced, under the same path, and leaves a
+ * file it cannot bring in as it was (UAMS-Web/aether-bynder#53). Every
+ * request is faked, every download host resolves to a public address unless
+ * the URL names one, and each test has its own container directory and disk.
+ *
+ * @command  vendor/bin/pest tests/Integration/Sync/FileReplacementTest.php
+ */
+beforeEach(function (): void {
+    bimSetUp();
+
+    // Sync through an importer that keeps its downloads in this test's directory
+    app()->instance(AssetImporter::class, bimImporter());
+
+    // Answer from what the test serves now: a fake answers with its first stub that answers, so one stub reads the state
+    frServe([]);
+    Http::fake(static function (Request $request): mixed {
+        /** @var array{0: array<string, mixed>, 1: string, 2: Closure(): mixed} $served */
+        $served = test()->frServed;
+        [$media, $download, $file] = $served;
+        $url = $request->url();
+        if (str_contains($url, '/download/')) {
+            return Http::response(['s3_file' => $download]);
+        }
+
+        if (str_contains($url, '/api/v4/media/')) {
+            $decoded = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/Bynder/media.json'), true, flags: JSON_THROW_ON_ERROR);
+
+            return Http::response(array_replace(is_array($decoded) ? $decoded : [], $media));
+        }
+
+        return $file();
+    });
+});
+
+/**
+ * Serve the fixture asset changed as asked, its download location and its file.
+ *
+ * @param  array<string, mixed>  $media  Fields to change in the asset.
+ * @param  string  $download  The download location Bynder gives.
+ * @param  ?Closure(): mixed  $file  The file's answer, or null for the imported file.
+ */
+function frServe(array $media, string $download = 'https://files.example.test/originals/Campus%20aerial.PDF?signature=abc', ?Closure $file = null): void
+{
+    test()->frServed = [$media, $download, $file ?? static fn (): mixed => Http::response(bimImage())];
+}
+
+afterEach(function (): void {
+    bimTearDown();
+});
+
+/**
+ * The bytes of the file Bynder serves after the replacement.
+ *
+ * @return string The file's bytes.
+ */
+function frNewFile(): string
+{
+    return "%PDF-1.4\n%the replacement\n";
+}
+
+/**
+ * Import the fixture asset, served at a size, and give it a value an editor set.
+ *
+ * @param  array<string, mixed>  $media  Fields to change in the asset.
+ * @return Asset The imported asset.
+ */
+function frImported(array $media = ['fileSize' => 1000]): Asset
+{
+    frServe($media);
+    $asset = bimImporter()->import('A1B2C3D4-0000-4000-8000-000000000001')->asset;
+    $asset->set('note', 'Kept by the editor');
+    $asset->save();
+
+    return $asset;
+}
+
+/**
+ * The imported asset as stored now, read afresh.
+ *
+ * @return Asset The asset.
+ */
+function frFresh(): Asset
+{
+    Stache::clear();
+    $asset = Assets::find('bynder::bynder/campus-aerial.pdf');
+    if (! $asset instanceof Asset) {
+        throw new RuntimeException('The imported asset is missing.');
+    }
+
+    return $asset;
+}
+
+/**
+ * The bytes of the imported asset's file on the disk.
+ *
+ * @return string The bytes.
+ */
+function frContents(): string
+{
+    return (string) file_get_contents(bimRoot().'/disk/bynder/campus-aerial.pdf');
+}
+
+/**
+ * Sync the imported asset after Bynder changed it as asked, serving the file given.
+ *
+ * @param  array<string, mixed>  $media  Fields to change in the asset.
+ * @param  string  $download  The download location Bynder gives.
+ * @param  ?Closure(): mixed  $file  The file's answer, or null for the replacement.
+ * @return string The sync's result.
+ */
+function frSync(array $media, string $download = 'https://files.example.test/originals/Campus%20aerial.PDF?signature=new', ?Closure $file = null): string
+{
+    frServe(['dateModified' => '2026-03-01T00:00:00Z', ...$media], $download, $file ?? static fn (): mixed => Http::response(frNewFile()));
+
+    return app(AssetSynchronizer::class)->sync(frFresh());
+}
+
+/**
+ * How many requests have been sent so far.
+ *
+ * @return int The count.
+ */
+function frSent(): int
+{
+    return Http::recorded()->count();
+}
+
+/**
+ * How many requests sent after a point downloaded a file or asked for a download location.
+ *
+ * @param  int  $from  How many requests had been sent at that point.
+ * @return int The count.
+ */
+function frDownloadsSince(int $from): int
+{
+    return Http::recorded()
+        ->slice($from)
+        ->filter(static fn (array $pair): bool => ! str_contains($pair[0]->url(), 'portal.example.test') || str_contains($pair[0]->url(), '/download/'))
+        ->count();
+}
+
+it('records the size of the original it imported', function (): void {
+    frImported();
+
+    expect(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:1000');
+});
+
+it('records nothing to tell the file by when Bynder sends no size', function (): void {
+    frImported([]);
+
+    expect(frFresh()->get(AssetImporter::FILE_KEY))->toBeNull();
+});
+
+it('brings in a replaced file under the same path, keeping the asset\'s data', function (): void {
+    frImported();
+    $id = frFresh()->id();
+
+    $result = frSync(['fileSize' => 2000]);
+
+    $asset = frFresh();
+    expect($result)->toBe('replaced')
+        ->and(frContents())->toBe(frNewFile())
+        ->and($asset->id())->toBe($id)
+        ->and($asset->get('note'))->toBe('Kept by the editor')
+        ->and($asset->get(AssetImporter::ID_KEY))->toBe('A1B2C3D4-0000-4000-8000-000000000001')
+        ->and($asset->get(AssetImporter::FILE_KEY))->toBe('size:2000')
+        ->and($asset->get(AssetSynchronizer::RECORD_KEY)['result'] ?? null)->toBe('replaced')
+        ->and($asset->size())->toBe(strlen(frNewFile()))
+        ->and(bimFiles())->toBe(['bynder/campus-aerial.pdf'])
+        ->and(bimTemporaryFiles())->toBe([]);
+});
+
+it('downloads nothing when the file did not change', function (): void {
+    frImported();
+    $from = frSent();
+
+    $result = frSync(['fileSize' => 1000]);
+
+    expect($result)->toBe('updated')
+        ->and(frSent())->toBeGreaterThan($from)
+        ->and(frDownloadsSince($from))->toBe(0)
+        ->and(frContents())->toBe(bimImage());
+});
+
+it('leaves an unchanged record alone, file and all', function (): void {
+    frImported();
+    expect(frSync(['fileSize' => 2000]))->toBe('replaced');
+    $from = frSent();
+
+    expect(frSync(['fileSize' => 2000]))->toBe('unchanged')
+        ->and(frDownloadsSince($from))->toBe(0);
+});
+
+it('keeps the old file and records a failure when the download fails', function (): void {
+    frImported();
+    $events = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$events): void {
+        $events[] = $event;
+    });
+
+    $result = frSync(['fileSize' => 2000], file: static fn (): mixed => Http::response('Gone', 500));
+
+    $asset = frFresh();
+    expect($result)->toBe('failed')
+        ->and(frContents())->toBe(bimImage())
+        ->and($asset->get(AssetImporter::FILE_KEY))->toBe('size:1000')
+        ->and($asset->get(AssetSynchronizer::RECORD_KEY))->toMatchArray(['result' => 'failed', 'modified' => null])
+        ->and(bimTemporaryFiles())->toBe([])
+        ->and($events)->toHaveCount(1)
+        ->and($events[0]->level)->toBe('warning')
+        ->and($events[0]->context)->toMatchArray(['path' => 'bynder/campus-aerial.pdf', 'bynder_id' => 'A1B2C3D4-0000-4000-8000-000000000001']);
+});
+
+it('tries again on the next run after a failure', function (): void {
+    frImported();
+    expect(frSync(['fileSize' => 2000], file: static fn (): mixed => Http::response('Gone', 500)))->toBe('failed');
+
+    expect(frSync(['fileSize' => 2000]))->toBe('replaced')
+        ->and(frContents())->toBe(frNewFile());
+});
+
+it('checks the download host as an import does', function (): void {
+    frImported();
+
+    $result = frSync(['fileSize' => 2000], 'https://10.0.0.1/originals/campus.pdf');
+
+    expect($result)->toBe('failed')
+        ->and(bimRequests('10.0.0.1'))->toBe([])
+        ->and(frContents())->toBe(bimImage());
+});
+
+it('brings in no file of another type than the asset\'s', function (): void {
+    frImported();
+
+    $result = frSync(['fileSize' => 2000], 'https://files.example.test/originals/campus.jpg');
+
+    expect($result)->toBe('failed')
+        ->and(bimRequests('campus.jpg'))->toBe([])
+        ->and(frContents())->toBe(bimImage());
+});
+
+it('takes the current size for an asset imported before sizes were recorded, downloading nothing', function (): void {
+    frImported([]);
+    $from = frSent();
+
+    $result = frSync(['fileSize' => 2000]);
+
+    expect($result)->toBe('updated')
+        ->and(frDownloadsSince($from))->toBe(0)
+        ->and(frFresh()->get(AssetImporter::FILE_KEY))->toBe('size:2000');
+});
+
+it('tells a file by the derivative URL, or the original size', function (?string $derivative, array $data, ?string $fingerprint): void {
+    $media = Media::fromArray(['id' => 'A1', ...$data], '/api/v4/media/A1/');
+
+    expect(BynderSource::fingerprint($media, $derivative))->toBe($fingerprint);
+})->with([
+    'the original, by size' => [null, ['fileSize' => 1234], 'size:1234'],
+    'a size sent as a string' => [null, ['fileSize' => '1234'], 'size:1234'],
+    'the original, with no size' => [null, [], null],
+    'a derivative, by its URL' => ['webimage', ['thumbnails' => ['webimage' => 'https://cdn.example.test/web.jpg'], 'fileSize' => 1234], 'url:https://cdn.example.test/web.jpg'],
+    'a derivative Bynder does not list' => ['webimage', ['fileSize' => 1234], null],
+]);
+
+it('counts a replaced file in the command\'s summary', function (): void {
+    frImported();
+    frServe(['dateModified' => '2026-03-01T00:00:00Z', 'fileSize' => 2000], file: static fn (): mixed => Http::response(frNewFile()));
+
+    $pending = test()->artisan('aether-bynder:sync');
+    if (! $pending instanceof Illuminate\Testing\PendingCommand) {
+        throw new RuntimeException('Artisan ran without a pending command to expect against.');
+    }
+
+    $pending->expectsOutputToContain('Synced 1 imported assets: 0 updated, 1 with a new file, 0 unchanged')->assertSuccessful()->run();
+    expect(File::get(bimRoot().'/disk/bynder/campus-aerial.pdf'))->toBe(frNewFile());
+});

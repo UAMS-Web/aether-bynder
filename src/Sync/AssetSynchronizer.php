@@ -14,7 +14,10 @@ use Statamic\Facades\AssetContainer as AssetContainers;
 use UAMSWeb\Aether\Bynder\Api\Client;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\BynderRequestFailed;
 use UAMSWeb\Aether\Bynder\Api\Exceptions\NotFound;
+use UAMSWeb\Aether\Bynder\Configuration;
 use UAMSWeb\Aether\Bynder\Import\AssetImporter;
+use UAMSWeb\Aether\Bynder\Import\BynderSource;
+use UAMSWeb\Aether\Bynder\Import\ImportFailed;
 use UAMSWeb\Aether\Bynder\Mapping\AltAndCredit;
 use UAMSWeb\Aether\Bynder\Mapping\BynderMetadata;
 use UAMSWeb\Aether\Bynder\Mapping\FieldMapping;
@@ -29,7 +32,13 @@ use UAMSWeb\Aether\Bynder\MissingConfiguration;
  * differs from the one recorded at the last sync, the container's mapping is
  * written again through `MetadataMapper`, so a value an editor entered or
  * cleared is kept, and the alt text and credit are filled by their own
- * rules through `AltAndCredit`, as an import fills them. An asset Bynder no
+ * rules through `AltAndCredit`, as an import fills them. Before that, when
+ * the file Bynder serves no longer matches the fingerprint recorded at import
+ * (`BynderSource::fingerprint`), the new file is brought in under the same
+ * path through `AssetImporter::replaceFile`, and the result is `replaced`
+ * (UAMS-Web/aether-bynder#53); when it cannot be, the old file and fields
+ * are kept and the result is `failed`. An asset imported before fingerprints
+ * were recorded takes the current one without a download. An asset Bynder no
  * longer has is recorded as `withdrawn` and one Bynder has archived as
  * `archived`; neither is deleted. The record
  * is kept under `bynder_sync` in the asset's data: when it was synced, the
@@ -47,14 +56,22 @@ final readonly class AssetSynchronizer
     /**
      * The results of a sync.
      */
-    public const array RESULTS = ['updated', 'unchanged', 'withdrawn', 'archived', 'failed'];
+    public const array RESULTS = ['updated', 'replaced', 'unchanged', 'withdrawn', 'archived', 'failed'];
 
     /**
      * @param  Client  $client  The Bynder API client.
      * @param  MetadataMapper  $mapper  Writes the Bynder metadata into the asset's fields.
      * @param  AltAndCredit  $altAndCredit  Fills the alt text and credit, flagging what needs review.
+     * @param  AssetImporter  $importer  Downloads a file Bynder replaced, through the import's checks.
+     * @param  Configuration  $configuration  The add-on's settings, for the derivative an import takes.
      */
-    public function __construct(private Client $client, private MetadataMapper $mapper, private AltAndCredit $altAndCredit) {}
+    public function __construct(
+        private Client $client,
+        private MetadataMapper $mapper,
+        private AltAndCredit $altAndCredit,
+        private AssetImporter $importer,
+        private Configuration $configuration,
+    ) {}
 
     /**
      * Sync one imported asset.
@@ -96,9 +113,31 @@ final readonly class AssetSynchronizer
         }
 
         // Leave an asset alone when Bynder has not changed it since it was last brought up to date
-        $current = $record['result'] === 'updated' && $record['modified'] !== null && $record['modified'] === $media->dateModified;
+        $current = in_array($record['result'], ['updated', 'replaced'], true) && $record['modified'] !== null && $record['modified'] === $media->dateModified;
         if ($current && ! $force) {
             return 'unchanged';
+        }
+
+        // Bring in a file Bynder replaced, before anything else is written; when it cannot be, keep the old file and write nothing
+        $fingerprint = BynderSource::fingerprint($media, $this->configuration->value('derivative'));
+        $recorded = $asset->get(AssetImporter::FILE_KEY);
+        $replaced = $fingerprint !== null && is_string($recorded) && $recorded !== $fingerprint;
+        if ($replaced) {
+            try {
+                $this->importer->replaceFile($asset, $bynderId);
+            } catch (ImportFailed|BynderRequestFailed $exception) {
+                Log::warning('The new file of a Bynder asset could not be brought in; the old file is kept.', [
+                    'container' => $asset->container()->handle(),
+                    'path' => $asset->path(),
+                    'bynder_id' => $bynderId,
+                    'reason' => $exception->getMessage(),
+                ]);
+
+                return $this->finish($asset, $record, 'failed', $record['modified']);
+            }
+        } elseif ($fingerprint !== null && ! is_string($recorded)) {
+            // An asset imported before fingerprints were recorded takes the current one, downloading nothing
+            $asset->set(AssetImporter::FILE_KEY, $fingerprint);
         }
 
         // Write the mapping again, keeping what an editor changed and leaving the alt text and credit to their own rules, as an import does
@@ -107,7 +146,7 @@ final readonly class AssetSynchronizer
         $this->mapper->apply($asset, $metadata, $mapping);
         $this->altAndCredit->apply($asset, $metadata);
 
-        return $this->finish($asset, $record, 'updated', $media->dateModified, true);
+        return $this->finish($asset, $record, $replaced ? 'replaced' : 'updated', $media->dateModified, true);
     }
 
     /**

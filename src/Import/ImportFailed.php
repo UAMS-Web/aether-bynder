@@ -166,4 +166,18 @@ final class ImportFailed extends RuntimeException
     {
         return new self("No free filename was found for the Bynder asset {$bynderId}. Nothing was saved.");
     }
+
+    /**
+     * Build the exception for a replacement file of another type than the
+     * asset's, which Statamic cannot write under the asset's path.
+     *
+     * @param  string  $bynderId  The Bynder asset's id.
+     * @param  string  $current  The asset's extension.
+     * @param  string  $replacement  The replacement file's extension.
+     * @return self The exception.
+     */
+    public static function extensionChanged(string $bynderId, string $current, string $replacement): self
+    {
+        return new self("The file of the Bynder asset {$bynderId} is now a .{$replacement} file, and the imported asset is a .{$current} file. Import it again to bring in the new file.");
+    }
 }
